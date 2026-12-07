@@ -317,6 +317,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         body, merged, clean = req.body, False, True
         if req.body is not None:
             current = store.read(space, req.id).body
+            # A body with no base comes from a page older than 2026-11-27,
+            # still open somewhere. It has no idea what changed since it last
+            # looked, so writing it blindly replaces everyone else's work: on
+            # 2026-12-06 an old tab put back a pre-shopping grocery list and
+            # unchecked every item. Refuse it; the message tells that device
+            # to reload, which gets it the current app.
+            if req.base is None and merge._norm(current) != merge._norm(req.body):
+                log.warning("refused a blind overwrite of %s by %s (out-of-date app)", req.id, actor)
+                raise HTTPException(
+                    409, "this copy of the app is out of date. Reload it (close and reopen) and make the change again")
             body, merged, clean = merge.reconcile(req.base, req.body, current)
         note = store.write(
             space, req.id,

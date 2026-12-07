@@ -66,3 +66,18 @@ def test_the_page_is_stamped_with_the_build_the_server_reports(tmp_path: Path) -
     page = c.get("/").text
     assert "__NOTES_BUILD__" not in page
     assert f'var BUILD = "{build}"' in page
+
+
+def test_a_body_with_no_base_never_overwrites(tmp_path: Path) -> None:
+    """2026-12-06: a tab running the pre-11-27 page saved its stale copy of a
+    grocery list and unchecked every item. Such a page sends no base."""
+    c = _client(tmp_path)
+    before = c.get("/api/note?id=Notes/Med.md").json()["body"]
+    r = c.put("/api/notes", json={"id": "Notes/Med.md", "body": "stale copy"})
+    assert r.status_code == 409
+    assert "out of date" in r.json()["detail"]
+    assert c.get("/api/note?id=Notes/Med.md").json()["body"] == before
+    # Re-sending what is already there is harmless and still allowed.
+    assert c.put("/api/notes", json={"id": "Notes/Med.md", "body": before}).status_code == 200
+    # Writes that do not touch the body (pin, archive...) need no base.
+    assert c.put("/api/notes", json={"id": "Notes/Med.md", "pinned": True}).status_code == 200
