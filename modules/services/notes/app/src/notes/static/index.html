@@ -2700,6 +2700,7 @@ body.selecting .pin{display:none}
   }
 
   function touch(){
+    if (ed) ed.edits = (ed.edits || 0) + 1;   // a background refresh must not redraw over typing
     clearTimeout(saveT);
     el.edSaved.textContent = "";
     keep(ed);
@@ -3057,7 +3058,6 @@ body.selecting .pin{display:none}
     var mine = ed;
     function loaded(body, local){
       ed.base = body; ed.loading = false; ed.loadFailed = false;
-      if (local) el.edSaved.textContent = "Offline — editing the copy on this device";
       // Edits made here that never reached the server come back, and save —
       // against the base they were made on, so anything written since merges.
       var st = stashAll()[id];
@@ -3074,33 +3074,49 @@ body.selecting .pin{display:none}
       ed.blocks = parseBlocks(body);
       draw();
     }
+    // Offline-first: the copy on this device is shown AT ONCE, and the box
+    // is asked in the background. Waiting for the box first meant a dropped
+    // tunnel held every open on "Loading…" for the full 10 s timeout before
+    // the device copy appeared (Chris, 2026-12-07).
     function load(){
-      api("GET", "/api/note?id=" + encodeURIComponent(id)).then(function(full){
+      var shown = false;
+      localBody(n).then(function(body){
+        if (mine !== ed || !ed.loading || body === null) return;
+        shown = true;
+        loaded(body, false);
+      }).then(function(){
+        return api("GET", "/api/note?id=" + encodeURIComponent(id));
+      }).then(function(full){
         if (mine !== ed) return;              // closed or switched while loading
         var body = full.body;
         bodyPut(id, body, full.rev);
-        loaded(body, false);
+        if (!shown || ed.loading) { loaded(body, false); return; }
+        if (body === ed.base) return;         // the device copy was current
+        // The box has a newer version. Nothing typed yet: show it. Typed: keep
+        // what is on screen — its base is the device copy, so the save merges
+        // with the box's version instead of overwriting it.
+        if (!ed.edits) {
+          ed.base = body;
+          if (ed.raw !== null) ed.raw = body; else ed.blocks = parseBlocks(body);
+          draw();
+        }
       }).catch(function(e){
         if (mine !== ed) return;
-        // 2026-12-06: offline, a note that had just been edited opened as
-        // "Couldn't load this note" — its text gone from the screen until the
-        // connection came back. The app must not need the box to open a note:
-        // it opens from the copy on this device instead.
-        return localBody(n).then(function(body){
-          if (mine !== ed) return;
-          if (body !== null) { loaded(body, true); return; }
-          ed.loadFailed = true;
-          el.edScroll.textContent = "";
-          el.edScroll.appendChild(node("div", "empty", e && e.offline
-            ? "This note hasn't been opened on this device before, so there is no copy of it here yet. It opens as soon as the box is reachable."
-            : "Couldn't load this note — " + ((e && e.message) || "unknown error")));
-          if (!e || !e.offline) fail("Couldn't open that note", e);
-          // Try again on its own: on the online event, and on a timer, since
-          // the browser often doesn't notice the box coming back.
-          if (e && e.offline) setTimeout(function(){
-            if (mine === ed && ed.loadFailed) load();
-          }, 15000);
-        });
+        if (shown) {
+          if (e && e.offline && !el.edSaved.textContent) el.edSaved.textContent = "Offline — editing the copy on this device";
+          return;
+        }
+        ed.loadFailed = true;
+        el.edScroll.textContent = "";
+        el.edScroll.appendChild(node("div", "empty", e && e.offline
+          ? "This note hasn't been opened on this device before, so there is no copy of it here yet. It opens as soon as the box is reachable."
+          : "Couldn't load this note — " + ((e && e.message) || "unknown error")));
+        if (!e || !e.offline) fail("Couldn't open that note", e);
+        // Try again on its own: on the online event, and on a timer, since
+        // the browser often doesn't notice the box coming back.
+        if (e && e.offline) setTimeout(function(){
+          if (mine === ed && ed.loadFailed) load();
+        }, 15000);
       });
     }
     mine.reload = load;
