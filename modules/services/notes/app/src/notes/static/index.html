@@ -3192,7 +3192,7 @@ body.selecting .pin{display:none}
     s.title = el.edTitle.value.trim();     // the box is about to move on
     keep(s);
     ed = null; el.scrim.hidden = true;
-    commit(s).then(render);
+    commit(s).then(render).then(function(){ if (UPDATE.ready) checkVersion(); });
     if (fromHistory !== true) exitLayer();   // popstate already consumed the entry
     render();
   }
@@ -3979,7 +3979,7 @@ body.selecting .pin{display:none}
       ? "They go up when the box is reachable."
       : !ONLINE ? "Showing what loaded last. New notes are saved on this device."
       : "";
-    return [head, tail, "Last synced " + whenText(LAST_SYNC)];
+    return [head, tail, "Last synced " + whenText(LAST_SYNC), versionText()];
   }
   function showNetTip(){
     var parts = netTipText();
@@ -3987,6 +3987,7 @@ body.selecting .pin{display:none}
     el.netTip.appendChild(node("b", null, parts[0]));
     if (parts[1]) el.netTip.appendChild(document.createTextNode(" — " + parts[1]));
     el.netTip.appendChild(node("span", "when", parts[2]));
+    el.netTip.appendChild(node("span", "when", parts[3]));
     el.netTip.hidden = false;
     var r = el.net.getBoundingClientRect(), w = el.netTip.offsetWidth;
     el.netTip.style.top = Math.round(r.bottom + 9) + "px";
@@ -4043,13 +4044,30 @@ body.selecting .pin{display:none}
   // note would be interrupted) and only once the box has answered (so the
   // new page can actually be fetched). Unsaved edits are on the device and
   // survive the reload.
+  // Installed as an app (PWA) on the Mac and the phones there is no reload
+  // button, and nothing said which version was running — so this does the
+  // reloading, and the cloud icon's tip says the version and whether it is
+  // current (asked for 2026-12-07).
   var BUILD = "__NOTES_BUILD__";
+  var UPDATE = {checked: 0, ready: false};
   function checkVersion(){
-    if (ed || BUILD.indexOf("__") === 0) return;
+    if (BUILD.indexOf("__") === 0) return;
     api("GET", "/api/version").then(function(d){
-      if (!d || !d.build || d.build === BUILD || ed) return;
+      if (!d || !d.build) return;
+      UPDATE.checked = Date.now();
+      UPDATE.ready = d.build !== BUILD;
+      if (el.netTip && !el.netTip.hidden) showNetTip();
+      // A note being edited is never yanked away: the update waits for it
+      // to close (close() checks again).
+      if (!UPDATE.ready || ed) return;
       return flushStash().then(function(){ if (!ed) location.reload(); });
     }).catch(function(){});
+  }
+  function versionText(){
+    var v = "Version " + (BUILD.indexOf("__") === 0 ? "dev" : BUILD.slice(0, 7));
+    if (UPDATE.ready) return v + " — update ready, loads when you close this note";
+    if (!UPDATE.checked) return v;
+    return v + (ONLINE ? " — up to date" : " — checked " + whenText(UPDATE.checked));
   }
   document.addEventListener("visibilitychange", function(){
     if (document.visibilityState === "visible") checkVersion();
