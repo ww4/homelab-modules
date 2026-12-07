@@ -7,7 +7,8 @@
  * otherwise the old worker keeps answering and serves a dead app's shell.
  */
 // v2: drops the v1 data cache, which held stale copies of single notes.
-var VERSION = "notes-v2";
+// v3: re-caches the shell straight from the box (see below).
+var VERSION = "notes-v3";
 var SHELL = VERSION + "-shell";
 var DATA = VERSION + "-data";
 var SHELL_URLS = ["/", "/manifest.webmanifest", "/icon.svg"];
@@ -15,7 +16,10 @@ var SHELL_URLS = ["/", "/manifest.webmanifest", "/icon.svg"];
 self.addEventListener("install", function (ev) {
   ev.waitUntil(
     caches.open(SHELL).then(function (c) {
-      return c.addAll(SHELL_URLS);
+      // cache: "reload" skips the browser's HTTP cache, which may still hold
+      // the page served with Last-Modified 1970 and treat it as fresh for
+      // years (2026-12-07). Without it this would cache the OLD page again.
+      return c.addAll(SHELL_URLS.map(function (u) { return new Request(u, {cache: "reload"}); }));
     }).then(function () { return self.skipWaiting(); })
   );
 });
@@ -73,7 +77,8 @@ self.addEventListener("fetch", function (ev) {
   if (url.pathname === "/" || SHELL_URLS.indexOf(url.pathname) >= 0) {
     ev.respondWith(
       caches.match(req).then(function (hit) {
-        var net = fetch(req).then(function (res) {
+        // no-store: ask the BOX, never the browser's HTTP cache (see install).
+        var net = fetch(req.url, {cache: "no-store", credentials: "same-origin"}).then(function (res) {
           if (res && res.ok) {
             var copy = res.clone();
             caches.open(SHELL).then(function (c) { c.put(req, copy); });

@@ -27,11 +27,17 @@ def test_api_answers_are_never_http_cached(tmp_path: Path) -> None:
         assert r.headers.get("cache-control") == "no-store", url
 
 
-def test_the_app_shell_is_still_cacheable(tmp_path: Path) -> None:
-    """Only the API is no-store: the page itself must keep loading offline."""
-    r = _client(tmp_path).get("/")
-    assert r.status_code == 200
-    assert "no-store" not in (r.headers.get("cache-control") or "")
+def test_the_page_is_always_revalidated(tmp_path: Path) -> None:
+    """The page was served with Last-Modified: 1970 (a Nix store mtime), which
+    browsers took as "fresh for years": installed apps never got a new
+    version, however often they were reopened (2026-12-07). It must be
+    no-cache (ask first) — not no-store, or the worker could not keep it for
+    offline use."""
+    c = _client(tmp_path)
+    for url in ("/", "/manifest.webmanifest"):
+        r = c.get(url)
+        assert r.status_code == 200, url
+        assert r.headers.get("cache-control") == "no-cache", url
 
 
 def test_listing_and_note_carry_the_same_rev(tmp_path: Path) -> None:

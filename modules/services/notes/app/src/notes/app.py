@@ -540,7 +540,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/")
     async def index():
-        return HTMLResponse(shell)
+        # no-cache = "ask first". FileResponse used to serve this page with
+        # Last-Modified: 1970 (Nix store mtimes), which browsers read as
+        # "unchanged for 56 years, good for years more" and kept serving the
+        # old page from their HTTP cache — so an installed app never updated,
+        # however often it was closed and reopened (2026-12-07).
+        return HTMLResponse(shell, headers={"Cache-Control": "no-cache"})
 
     @app.get("/sw.js")
     async def service_worker():
@@ -575,7 +580,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/manifest.webmanifest")
     async def manifest():
-        return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
+        return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json",
+                            headers={"Cache-Control": "no-cache"})
 
     @app.get("/icon.svg")
     async def icon_svg():
