@@ -17,6 +17,7 @@ without reaching for the space's git log.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import tempfile
@@ -87,7 +88,18 @@ class Note:
         d["preview"] = body[:PREVIEW_CHARS]
         d["lines"] = sum(1 for line in body.split("\n") if line.strip())
         d["truncated"] = len(body) > PREVIEW_CHARS
+        d["rev"] = body_rev(body)
         return d
+
+
+def body_rev(body: str) -> str:
+    """A short fingerprint of a note's body.
+
+    The client keeps a copy of every note so it can open them with the box
+    unreachable; comparing this against the copy's tells it which ones
+    changed without downloading them all again.
+    """
+    return hashlib.sha1(body.encode("utf-8")).hexdigest()[:16]
 
 
 def _split_frontmatter(text: str) -> tuple[list[str], str]:

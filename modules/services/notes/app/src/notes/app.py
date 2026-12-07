@@ -21,6 +21,7 @@ mismatched-decoding bugs, and nothing here needs REST-shaped URLs.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import secrets
@@ -28,7 +29,7 @@ import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from . import keep, merge, paths, store, users
@@ -133,6 +134,10 @@ class NoteWrite(NoteRef):
     base: str | None = Field(default=None, max_length=1_000_000)
 
 
+class BodiesReq(BaseModel):
+    ids: list[str] = Field(default_factory=list, max_length=200)
+
+
 class NoteNew(BaseModel):
     title: str = Field(default="", max_length=500)
     body: str = Field(default="", max_length=1_000_000)
@@ -168,6 +173,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # it is read in a dozen places and never changes after start-up.
     store.HUMAN = users.make_username(cfg.default_author) or store.HUMAN
     app = FastAPI(title="Notes", docs_url=None, redoc_url=None)
+
+    @app.middleware("http")
+    async def _api_no_store(request: Request, call_next):
+        """Never let a browser's HTTP cache answer for the API.
+
+        Offline, a cached GET /api/note is the note as it was when last
+        OPENED, minus everything saved since, and it arrives looking like a
+        real answer, so the page never falls back to its own up-to-date copy
+        (Firefox's offline mode does exactly this). The service worker keeps
+        the listing through the Cache API, which this header does not affect.
+        """
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
 
     @app.exception_handler(paths.PathError)
     async def _path_error(_request, exc: paths.PathError):
@@ -250,7 +270,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """One note, with its real body. The editor calls this on open."""
         if not paths.resolve(space, id).exists():
             raise HTTPException(404, "no such note")
-        return store.read(space, id).public()
+        out = store.read(space, id).public()
+        out["rev"] = store.body_rev(out["body"])
+        return out
+
+    @app.post("/api/bodies")
+    async def bodies(req: BodiesReq):
+        """Whole bodies for many notes at once, so a device can keep a copy of
+        every note and open any of them offline.
+
+        The wall only carries 500-character previews; this fills in the rest
+        for the long ones. An id that is out of scope or gone is left out, not
+        an error: the client asks from a listing that may already be stale.
+        """
+        out: dict[str, dict] = {}
+        for nid in req.ids:
+            try:
+                if not paths.resolve(space, nid).exists():
+                    continue
+                body = store.read(space, nid).body
+            except (paths.PathError, OSError):
+                continue
+            out[nid] = {"body": body, "rev": store.body_rev(body)}
+        return {"bodies": out}
 
     @app.post("/api/notes")
     async def new_note(req: NoteNew, request: Request):
@@ -482,9 +524,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ok = space.is_dir()
         return JSONResponse({"ok": ok, "space": str(space)}, status_code=200 if ok else 503)
 
+    # Which front end this process serves. A browser tab left open for days
+    # keeps running whatever it loaded, so the page asks for this and reloads
+    # itself when it changes — an old tab running old save code is one way an
+    # edit was lost (2026-12-06).
+    shell = (STATIC / "index.html").read_text(encoding="utf-8")
+    build = hashlib.sha1(
+        (shell + (STATIC / "sw.js").read_text(encoding="utf-8")).encode("utf-8")
+    ).hexdigest()[:12]
+    shell = shell.replace("__NOTES_BUILD__", build)
+
+    @app.get("/api/version")
+    async def version():
+        return {"build": build}
+
     @app.get("/")
     async def index():
-        return FileResponse(STATIC / "index.html", media_type="text/html")
+        return HTMLResponse(shell)
 
     @app.get("/sw.js")
     async def service_worker():

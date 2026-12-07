@@ -6,7 +6,8 @@
  * claims control immediately and deletes every cache that is not ours —
  * otherwise the old worker keeps answering and serves a dead app's shell.
  */
-var VERSION = "notes-v1";
+// v2: drops the v1 data cache, which held stale copies of single notes.
+var VERSION = "notes-v2";
 var SHELL = VERSION + "-shell";
 var DATA = VERSION + "-data";
 var SHELL_URLS = ["/", "/manifest.webmanifest", "/icon.svg"];
@@ -50,15 +51,25 @@ self.addEventListener("fetch", function (ev) {
   var url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // The listing and single notes: fresh when we can, last-known when we can't.
-  if (url.pathname === "/api/notes" || url.pathname === "/api/note") {
+  // The listing: fresh when we can, last-known when we can't.
+  //
+  // NOT single notes (/api/note), since 2026-12-07. This cached the body as
+  // it was when the note was last OPENED, and saves never refreshed it, so an
+  // offline open showed the note minus everything saved since. The page keeps
+  // its own copy of each body, updated on every save, and falls back to that
+  // when the box can't be reached; a stale answer from here would stop it
+  // from ever looking.
+  if (url.pathname === "/api/notes") {
     ev.respondWith(networkFirst(req, DATA));
     return;
   }
   // Never cache the health probe — a cached 200 would claim the box is up.
   if (url.pathname === "/healthz") return;
 
-  // The shell: serve instantly from cache, refresh in the background.
+  // The shell: the box's current page when it answers within a few seconds,
+  // else the cached one. It was cache-first, which meant every load ran the
+  // PREVIOUS version and a reload after a deploy got the old code again —
+  // the page's own reload-on-new-build (2026-12-07) needs the new page.
   if (url.pathname === "/" || SHELL_URLS.indexOf(url.pathname) >= 0) {
     ev.respondWith(
       caches.match(req).then(function (hit) {
@@ -68,8 +79,11 @@ self.addEventListener("fetch", function (ev) {
             caches.open(SHELL).then(function (c) { c.put(req, copy); });
           }
           return res;
-        }).catch(function () { return hit; });
-        return hit || net;
+        });
+        if (!hit) return net;
+        // A dropped tunnel can hang rather than fail; don't wait on it.
+        var slow = new Promise(function (resolve) { setTimeout(function () { resolve(hit); }, 3000); });
+        return Promise.race([net.catch(function () { return hit; }), slow]);
       })
     );
   }
