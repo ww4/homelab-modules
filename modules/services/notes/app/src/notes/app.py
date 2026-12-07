@@ -169,6 +169,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     store.HUMAN = users.make_username(cfg.default_author) or store.HUMAN
     app = FastAPI(title="Notes", docs_url=None, redoc_url=None)
 
+    @app.middleware("http")
+    async def _api_no_store(request: Request, call_next):
+        """Never let a browser's HTTP cache answer for the API.
+
+        Offline, a cached GET /api/note is the note as it was when last
+        OPENED, minus everything saved since, and it arrives looking like a
+        real answer, so the page never falls back to its own up-to-date copy
+        (Firefox's offline mode does exactly this). The service worker keeps
+        the listing through the Cache API, which this header does not affect.
+        """
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
+
     @app.exception_handler(paths.PathError)
     async def _path_error(_request, exc: paths.PathError):
         # Deliberately terse: the client never needs to learn which of the

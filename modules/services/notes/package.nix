@@ -37,7 +37,8 @@ python3Packages.buildPythonApplication {
     rsvg-convert -w 512 -h 512 -o src/notes/static/icon-512.png src/notes/static/icon.svg
   '';
 
-  nativeCheckInputs = [ python3Packages.pytestCheckHook ];
+  # httpx: FastAPI's TestClient, for the HTTP-level tests.
+  nativeCheckInputs = [ python3Packages.pytestCheckHook python3Packages.httpx ];
 
   # The traversal corpus is the security boundary of this service: it is
   # unauthenticated, and a note id is a client-supplied path. Running the

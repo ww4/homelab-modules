@@ -1019,6 +1019,7 @@ body.selecting .pin{display:none}
       return r.json();
     }, function(err){
       setNet(false);                      // transport failed: unreachable
+      try { err.offline = true; } catch (e) {}
       throw err;
     });
   }
@@ -1296,6 +1297,10 @@ body.selecting .pin{display:none}
   // silently truncate the note to its first 700 characters.
   // The preview starts at byte 0, so the line index is the same in both.
   function toggleCheck(n, idx){
+    // The card is showing edits that have not reached the box yet, so its
+    // line numbers are not the server's. Open it: the editor ticks the right
+    // line and saves it with the rest.
+    if (n.unsaved) { open(n.id); return; }
     fullBody(n.id).then(function(body){
       var lines = body.split("\n");
       if (!/\[([ xX])\]/.test(lines[idx] || "")) throw new Error("that line moved — reopen the note");
@@ -1327,13 +1332,22 @@ body.selecting .pin{display:none}
     pin.addEventListener("click", function(ev){ ev.stopPropagation(); persist(n, {pinned:!pinnedForMe(n)}, "Couldn't pin that").catch(function(){}); });
     c.appendChild(pin);
 
+    // An edit still waiting on the box is what the card shows. Showing the
+    // server's last copy instead made a note look as if its new lines were
+    // gone (2026-12-06, a medication schedule during an outage).
+    var st = !n.pending && UNSAVED[n.id];
+    var shownN = st ? Object.assign({}, n, {preview: st.body.slice(0, 500), unsaved: true}) : n;
+    if (st) {
+      c.classList.add("pending");
+      c.setAttribute("title", "Not saved to the box yet — kept on this device");
+    }
     var box = node("div", "body");
-    var nLines = renderBody(n, box);
+    var nLines = renderBody(shownN, box);
     highlight(box);
     c.appendChild(box);
 
     var meta = node("div", "meta");
-    meta.appendChild(node("span", "cat", n.pending ? "queued" : n.cat));
+    meta.appendChild(node("span", "cat", n.pending ? "queued" : st ? "not saved yet" : n.cat));
     // Say who wrote it only when that is not you — otherwise every card on
     // your own wall carries your own name, which is noise.
     if (!n.pending && n.author !== meName()) meta.appendChild(node("span", "by", nameOf(n.author)));
@@ -1936,8 +1950,10 @@ body.selecting .pin{display:none}
     });
   }
 
+  var UNSAVED = {};
   function render(){
     LATCHED = null; SWIPING = null;       // the nodes these point at are about to go
+    UNSAVED = stashAll();                 // read once per draw, not once per card
     var shown = pendingCards().concat(NOTES).filter(matches);
     // With a query the server returns them RANKED; re-sorting by date here
     // would throw that away and bury the best match.
@@ -2723,6 +2739,7 @@ body.selecting .pin{display:none}
         s.base = b;
       }
       if (typed) keep(s); else unkeep(s.id);
+      if (disk !== undefined) bodyPut(saved.id, disk);
       s.fails = 0;
       if (s === ed) {
         el.edPath.textContent = saved.id + (saved.date ? "  ·  edited " + saved.date : "");
@@ -2746,8 +2763,15 @@ body.selecting .pin{display:none}
       // replaying it safe: it merges with anything written since.
       keep(s);
       s.fails = (s.fails || 0) + 1;
-      if (s === ed) el.edSaved.textContent = "Not saved yet — kept on this device, retrying";
-      if (s.fails === 1) fail("Couldn't save that note yet — it is kept on this device and will retry", e);
+      // Offline is the case this is built for, not an error: say where the
+      // text is. "Couldn't save" read as "your note is gone" (2026-12-06).
+      if (s === ed) el.edSaved.textContent = e && e.offline
+        ? "Offline — saved on this device"
+        : "Not saved yet — kept on this device, retrying";
+      if (s.fails === 1) {
+        if (e && e.offline) toast("Offline — your changes are saved on this device and go to the box when it's back", null);
+        else fail("Couldn't save that note yet — it is kept on this device and will retry", e);
+      }
       setTimeout(function(){ if (s === ed) commit(s); else flushStash(); },
                  Math.min(60000, 3000 * Math.pow(2, s.fails - 1)));
     }).then(function(){
@@ -2769,7 +2793,9 @@ body.selecting .pin{display:none}
     var wrote = false;
     return keys.reduce(function(chain, key){
       return chain.then(function(){
-        if (ed && stashKey(ed) === key) return;   // the open note saves itself
+        // The open note saves itself — once it has loaded. One that could not
+        // load has nothing on screen to save, so its stash goes from here.
+        if (ed && stashKey(ed) === key && !ed.loadFailed) return;
         var r = all[key];
         if (!r.id) {
           return enqueue(r.title || "Untitled", r.body, r.qk).then(function(){ unkeep(key); });
@@ -3017,9 +3043,9 @@ body.selecting .pin{display:none}
     el.edScroll.textContent = "";
     el.edScroll.appendChild(node("div", "empty", "Loading…"));
     var mine = ed;
-    fullBody(id).then(function(body){
-      if (mine !== ed) return;              // closed or switched while loading
-      ed.base = body; ed.loading = false;
+    function loaded(body, local){
+      ed.base = body; ed.loading = false; ed.loadFailed = false;
+      if (local) el.edSaved.textContent = "Offline — editing the copy on this device";
       // Edits made here that never reached the server come back, and save —
       // against the base they were made on, so anything written since merges.
       var st = stashAll()[id];
@@ -3035,11 +3061,73 @@ body.selecting .pin{display:none}
       if (st) unkeep(id);
       ed.blocks = parseBlocks(body);
       draw();
-    }).catch(function(e){
-      if (mine !== ed) return;
-      el.edScroll.textContent = "";
-      el.edScroll.appendChild(node("div", "empty", "Couldn't load this note — " + ((e && e.message) || "unknown error")));
-      fail("Couldn't open that note", e);
+    }
+    function load(){
+      fullBody(id).then(function(body){
+        if (mine !== ed) return;              // closed or switched while loading
+        bodyPut(id, body);
+        loaded(body, false);
+      }).catch(function(e){
+        if (mine !== ed) return;
+        // 2026-12-06: offline, a note that had just been edited opened as
+        // "Couldn't load this note" — its text gone from the screen until the
+        // connection came back. The app must not need the box to open a note:
+        // it opens from the copy on this device instead.
+        return localBody(n).then(function(body){
+          if (mine !== ed) return;
+          if (body !== null) { loaded(body, true); return; }
+          ed.loadFailed = true;
+          el.edScroll.textContent = "";
+          el.edScroll.appendChild(node("div", "empty", e && e.offline
+            ? "This note hasn't been opened on this device before, so there is no copy of it here yet. It opens as soon as the box is reachable."
+            : "Couldn't load this note — " + ((e && e.message) || "unknown error")));
+          if (!e || !e.offline) fail("Couldn't open that note", e);
+          // Try again on its own: on the online event, and on a timer, since
+          // the browser often doesn't notice the box coming back.
+          if (e && e.offline) setTimeout(function(){
+            if (mine === ed && ed.loadFailed) load();
+          }, 15000);
+        });
+      });
+    }
+    mine.reload = load;
+    load();
+  }
+
+  // ---- the copy of each note on this device ----
+  // Every body this device loads or saves is kept, so an open never depends
+  // on the box being reachable. A short note needs none of this: its preview
+  // on the wall IS its whole body (the server cuts previews at 500 chars and
+  // says so in `truncated`), and the wall itself is kept offline.
+  function bodyPut(id, body){
+    return db().then(function(dbh){
+      return new Promise(function(res){
+        var t = dbh.transaction("snap", "readwrite");
+        t.objectStore("snap").put({at: Date.now(), body: body}, "body:" + id);
+        t.oncomplete = function(){ res(); };
+        t.onerror = function(){ res(); };
+      });
+    }).catch(function(){});
+  }
+  function bodyGet(id){
+    return db().then(function(dbh){
+      return new Promise(function(res){
+        var rq = dbh.transaction("snap").objectStore("snap").get("body:" + id);
+        rq.onsuccess = function(){ res(rq.result && typeof rq.result.body === "string" ? rq.result.body : null); };
+        rq.onerror = function(){ res(null); };
+      });
+    }).catch(function(){ return null; });
+  }
+  function localBody(n){
+    if (!n) return Promise.resolve(null);
+    return bodyGet(n.id).then(function(kept){
+      // The wall's copy is refreshed with every listing, so for a short note
+      // it is the newer of the two.
+      if (!n.truncated && typeof n.preview === "string") return n.preview;
+      if (kept !== null) return kept;
+      // Last resort: the base an unsaved edit was made on is a real body.
+      var st = stashAll()[n.id];
+      return st && typeof st.base === "string" ? st.base : null;
     });
   }
   function close(fromHistory){
@@ -3865,7 +3953,10 @@ body.selecting .pin{display:none}
   });
 
   ONLINE = false; setNet(true);                       // paint the initial state
-  window.addEventListener("online", function(){ setNet(true); drain(); flushStash(); });
+  window.addEventListener("online", function(){
+    setNet(true); drain(); flushStash();
+    if (ed && ed.loadFailed && ed.reload) ed.reload();   // a note that had no copy here
+  });
 
   // A phone app is not closed, it is put away — and may be killed there
   // without another chance to run. Save the open note the moment it goes to

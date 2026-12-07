@@ -6,7 +6,8 @@
  * claims control immediately and deletes every cache that is not ours —
  * otherwise the old worker keeps answering and serves a dead app's shell.
  */
-var VERSION = "notes-v1";
+// v2: drops the v1 data cache, which held stale copies of single notes.
+var VERSION = "notes-v2";
 var SHELL = VERSION + "-shell";
 var DATA = VERSION + "-data";
 var SHELL_URLS = ["/", "/manifest.webmanifest", "/icon.svg"];
@@ -50,8 +51,15 @@ self.addEventListener("fetch", function (ev) {
   var url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // The listing and single notes: fresh when we can, last-known when we can't.
-  if (url.pathname === "/api/notes" || url.pathname === "/api/note") {
+  // The listing: fresh when we can, last-known when we can't.
+  //
+  // NOT single notes (/api/note), since 2026-12-07. This cached the body as
+  // it was when the note was last OPENED, and saves never refreshed it, so an
+  // offline open showed the note minus everything saved since. The page keeps
+  // its own copy of each body, updated on every save, and falls back to that
+  // when the box can't be reached; a stale answer from here would stop it
+  // from ever looking.
+  if (url.pathname === "/api/notes") {
     ev.respondWith(networkFirst(req, DATA));
     return;
   }
