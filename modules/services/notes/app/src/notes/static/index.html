@@ -550,6 +550,19 @@ body.selecting .pin{display:none}
   outline:none; font:400 13.5px/1.7 "IBM Plex Mono",ui-monospace,monospace; tab-size:2;
 }
 .ed-raw:focus{border-color:var(--accent)}
+/* conflicting copy: what differs, and the choice */
+.ed-banner{margin:0 18px 10px; padding:10px 12px; border-radius:8px; background:var(--brass-wash);
+  border:1px solid var(--brass); color:var(--ink); font:400 13px/1.5 "IBM Plex Sans",system-ui,sans-serif}
+.ed-banner b{color:var(--brass)}
+.ed-banner p{margin:4px 0 8px}
+.cf-diff{display:flex; gap:12px; flex-wrap:wrap; margin-bottom:8px}
+.cf-col{flex:1 1 180px; min-width:0}
+.cf-h{font:600 11px/1.6 "IBM Plex Mono",ui-monospace,monospace; text-transform:uppercase; letter-spacing:.04em}
+.cf-line{overflow-wrap:anywhere}
+.cf-none{opacity:.7; font-style:italic}
+.cf-actions{display:flex; gap:8px; flex-wrap:wrap}
+.cf-btn{font:500 12.5px/1 "IBM Plex Sans",system-ui,sans-serif; padding:7px 10px; border-radius:6px;
+  border:1px solid var(--line-strong); background:var(--ground); color:var(--ink); cursor:pointer}
 
 /* bottom toolbar */
 .ed-bar{
@@ -919,6 +932,7 @@ body.selecting .pin{display:none}
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M7 4h10l-1.5 7 2.5 3H5.5L8 11z"/></svg>
       </button>
     </div>
+    <div class="ed-banner" id="edBanner" hidden></div>
     <div class="ed-scroll" id="edScroll"></div>
     <div class="ed-path" id="edPath"></div>
     <div class="ed-bar">
@@ -1170,7 +1184,7 @@ body.selecting .pin{display:none}
     wall:document.getElementById("wall"), count:document.getElementById("count"),
     archBtn:document.getElementById("archBtn"), scrim:document.getElementById("scrim"),
     edClose:document.getElementById("edClose"), edTitle:document.getElementById("edTitle"),
-    edPin:document.getElementById("edPin"), edScroll:document.getElementById("edScroll"),
+    edPin:document.getElementById("edPin"), edScroll:document.getElementById("edScroll"), edBanner:document.getElementById("edBanner"),
     edPath:document.getElementById("edPath"), edCheck:document.getElementById("edCheck"),
     edRaw:document.getElementById("edRaw"), edArch:document.getElementById("edArch"),
     edDel:document.getElementById("edDel"), edSaved:document.getElementById("edSaved"),
@@ -1359,7 +1373,8 @@ body.selecting .pin{display:none}
     c.appendChild(box);
 
     var meta = node("div", "meta");
-    meta.appendChild(node("span", "cat", n.pending ? "queued" : st ? "not saved yet" : n.cat));
+    if (n.conflict_of) c.classList.add("pending");
+    meta.appendChild(node("span", "cat", n.pending ? "queued" : st ? "not saved yet" : n.conflict_of ? "conflicting copy" : n.cat));
     // Say who wrote it only when that is not you — otherwise every card on
     // your own wall carries your own name, which is noise.
     if (!n.pending && n.author !== meName()) meta.appendChild(node("span", "by", nameOf(n.author)));
@@ -2725,10 +2740,19 @@ body.selecting .pin{display:none}
       : api("POST", "/api/notes", {title:t || "Untitled", body:b});
     s.flight = p.then(function(saved){
       var wasNew = !s.id, disk = saved.saved_body, merged = saved.merged;
-      delete saved.saved_body; delete saved.merged;
+      var origId = s.id, copied = !!saved.conflict_copy;
+      delete saved.saved_body; delete saved.merged; delete saved.conflict_copy;
       // A new note gets its real path from the server; adopt it so the next
-      // keystroke updates rather than creating a second file.
+      // keystroke updates rather than creating a second file. The same for a
+      // save kept as a conflicting copy: the editing continues on the copy.
       s.id = saved.id; s.note = saved;
+      if (copied) {
+        unkeep(origId);                     // the text is safe on the box now, in the copy
+        if (s === ed) {
+          drawConflict();
+          toast("Changed elsewhere too, so this was saved as a separate copy — nothing was overwritten", null);
+        }
+      }
       if (wasNew) {
         unkeep("new:" + s.nk);
         // It had been queued by an earlier failed try: this save supersedes
@@ -3058,6 +3082,7 @@ body.selecting .pin{display:none}
     var mine = ed;
     function loaded(body, local){
       ed.base = body; ed.loading = false; ed.loadFailed = false;
+      setTimeout(drawConflict, 0);          // after the rows are drawn
       // Edits made here that never reached the server come back, and save —
       // against the base they were made on, so anything written since merges.
       var st = stashAll()[id];
@@ -3126,6 +3151,82 @@ body.selecting .pin{display:none}
     }
     mine.reload = load;
     load();
+  }
+
+  // ---- conflicting copies: kept side by side for a person to reconcile ----
+  // When a save can't be merged — an out-of-date app with no base, or two
+  // people editing the same line — the server keeps it as a separate note
+  // marked conflict_of, and leaves the original alone. Nothing is refused
+  // and nothing is overwritten (Chris, 2026-12-07). Opening the copy shows
+  // what differs and lets the person keep either version.
+  function onlyIn(a, b){
+    var have = {};
+    b.split("\n").forEach(function(l){ var k = l.trim(); have[k] = (have[k] || 0) + 1; });
+    return a.split("\n").filter(function(l){
+      var k = l.trim();
+      if (!k) return false;
+      if (have[k]) { have[k]--; return false; }
+      return true;
+    });
+  }
+  function drawConflict(){
+    var box = el.edBanner;
+    box.textContent = ""; box.hidden = true;
+    if (!ed || !ed.note || !ed.note.conflict_of) return;
+    var origId = ed.note.conflict_of, orig = null;
+    for (var i = 0; i < NOTES.length; i++) if (NOTES[i].id === origId) orig = NOTES[i];
+    var name = orig ? (orig.title || "Untitled") : origId.replace(/^.*\//, "").replace(/\.md$/, "");
+    box.hidden = false;
+    box.appendChild(node("b", null, "Conflicting copy"));
+    box.appendChild(node("p", null, "This version of “" + name + "” couldn't be merged, so it was kept here instead of overwriting the note. Compare the two and keep what you need."));
+    var diff = node("div", "cf-diff"); box.appendChild(diff);
+    var row = node("div", "cf-actions"); box.appendChild(row);
+    function btn(label, fn){ var b = node("button", "cf-btn", label); b.type = "button"; b.addEventListener("click", fn); row.appendChild(b); return b; }
+    var mine = ed;
+    api("GET", "/api/note?id=" + encodeURIComponent(origId)).then(function(o){
+      if (mine !== ed) return;
+      var here = bodyOf(ed), a = onlyIn(here, o.body), b = onlyIn(o.body, here);
+      function list(title, lines){
+        var d = node("div", "cf-col"); d.appendChild(node("div", "cf-h", title));
+        if (!lines.length) d.appendChild(node("div", "cf-none", "nothing"));
+        lines.forEach(function(l){
+          d.appendChild(node("div", "cf-line", l
+            .replace(/^\s*[-*]\s+\[ \]\s*/, "\u2610 ")
+            .replace(/^\s*[-*]\s+\[[xX]\]\s*/, "\u2611 ")
+            .replace(/^\s*[-*]\s+/, "\u2022 ")));
+        });
+        diff.appendChild(d);
+      }
+      list("Only in this copy", a);
+      list("Only in the note", b);
+      btn("Open the note", function(){ close(); open(origId); });
+      btn("Use this copy", function(){
+        // Replaces the note's text with this copy's, then moves the copy to
+        // the trash. Both steps are recoverable: the old text is in the
+        // space's history and the copy can be restored from Trash.
+        var copyId = ed.id, text = bodyOf(ed);
+        api("PUT", "/api/notes", {id: origId, body: text, base: o.body}).then(function(){
+          return api("POST", "/api/notes/trash", {id: copyId});
+        }).then(function(){
+          unkeep(copyId);
+          NOTES = NOTES.filter(function(n){ return n.id !== copyId; });
+          close(); refresh().catch(function(){});
+          toast("The note now has this copy's text — the copy is in Trash", null);
+        }).catch(function(e){ fail("Couldn't use this copy", e); });
+      });
+      btn("Discard this copy", function(){
+        var copyId = ed.id;
+        api("POST", "/api/notes/trash", {id: copyId}).then(function(){
+          unkeep(copyId);
+          NOTES = NOTES.filter(function(n){ return n.id !== copyId; });
+          close(); refresh().catch(function(){});
+          toast("Copy moved to Trash — the note is unchanged", null);
+        }).catch(function(e){ fail("Couldn't discard this copy", e); });
+      });
+    }).catch(function(){
+      if (mine !== ed) return;
+      diff.appendChild(node("div", "cf-none", "Compare when the box is reachable — nothing is lost meanwhile."));
+    });
   }
 
   // ---- the copy of each note on this device ----
@@ -3212,7 +3313,7 @@ body.selecting .pin{display:none}
     var s = ed;
     s.title = el.edTitle.value.trim();     // the box is about to move on
     keep(s);
-    ed = null; el.scrim.hidden = true;
+    ed = null; el.scrim.hidden = true; el.edBanner.hidden = true;
     commit(s).then(render).then(function(){ if (UPDATE.ready) checkVersion(); });
     if (fromHistory !== true) exitLayer();   // popstate already consumed the entry
     render();

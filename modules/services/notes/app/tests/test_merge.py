@@ -75,3 +75,15 @@ def test_identical_change_on_both_sides_is_not_doubled():
 def test_empty_base_new_note_two_writers():
     body, clean = merge3("", "a\nb", "c")
     assert set(body.split("\n")) == {"a", "b", "c"}
+
+
+def test_only_edits_to_the_same_existing_line_collide():
+    from notes.merge import edits_collide
+    # Both add to the end: not a collision, both additions are kept.
+    assert not edits_collide(BASE, BASE + "\n- [ ] eggs", BASE + "\n- [ ] milk")
+    # A tick on one side, an addition on the other: not a collision.
+    assert not edits_collide(BASE, BASE.replace("[ ] bread", "[x] bread"), BASE + "\n- [ ] milk")
+    # One ticks bread, the other renames it: a person has to choose.
+    assert edits_collide(BASE, BASE.replace("[ ] bread", "[x] bread"), BASE.replace("bread", "rye bread"))
+    # No base (an out-of-date app) is handled before this, not here.
+    assert not edits_collide(None, "a", "b")

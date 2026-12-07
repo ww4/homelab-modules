@@ -68,16 +68,40 @@ def test_the_page_is_stamped_with_the_build_the_server_reports(tmp_path: Path) -
     assert f'var BUILD = "{build}"' in page
 
 
-def test_a_body_with_no_base_never_overwrites(tmp_path: Path) -> None:
-    """2026-12-06: a tab running the pre-11-27 page saved its stale copy of a
-    grocery list and unchecked every item. Such a page sends no base."""
+def test_a_stale_overwrite_becomes_a_conflicting_copy(tmp_path: Path) -> None:
+    """Nothing refused, nothing overwritten: the original stays, the incoming
+    text is kept as its own note, linked back for a person to reconcile."""
     c = _client(tmp_path)
     before = c.get("/api/note?id=Notes/Med.md").json()["body"]
-    r = c.put("/api/notes", json={"id": "Notes/Med.md", "body": "stale copy"})
-    assert r.status_code == 409
-    assert "out of date" in r.json()["detail"]
+    r = c.put("/api/notes", json={"id": "Notes/Med.md", "title": "Med schedule", "body": "stale copy"})
+    assert r.status_code == 200
+    out = r.json()
+    assert out["conflict_copy"] is True and out["id"] != "Notes/Med.md"
+    assert out["conflict_of"] == "Notes/Med.md"
     assert c.get("/api/note?id=Notes/Med.md").json()["body"] == before
-    # Re-sending what is already there is harmless and still allowed.
-    assert c.put("/api/notes", json={"id": "Notes/Med.md", "body": before}).status_code == 200
-    # Writes that do not touch the body (pin, archive...) need no base.
-    assert c.put("/api/notes", json={"id": "Notes/Med.md", "pinned": True}).status_code == 200
+    copy = c.get("/api/note?id=" + out["id"]).json()
+    assert copy["body"] == "stale copy" and "conflicting copy" in copy["title"]
+    # The out-of-date page adopts the copy's id, so its next save goes there.
+    assert c.put("/api/notes", json={"id": out["id"], "body": "stale copy\nmore"}).status_code == 200
+    assert c.get("/api/note?id=Notes/Med.md").json()["body"] == before
+
+
+def test_colliding_edits_keep_the_original_and_copy_the_save(tmp_path: Path) -> None:
+    c = _client(tmp_path)
+    base = c.get("/api/note?id=Notes/Med.md").json()["body"]
+    c.put("/api/notes", json={"id": "Notes/Med.md", "body": base.replace("10pm", "11pm"), "base": base})
+    out = c.put("/api/notes", json={"id": "Notes/Med.md", "body": base.replace("10pm", "9pm"),
+                                    "base": base}).json()
+    assert out["conflict_copy"] is True
+    assert "11pm" in c.get("/api/note?id=Notes/Med.md").json()["body"]
+    assert "9pm" in c.get("/api/note?id=" + out["id"]).json()["body"]
+
+
+def test_two_additions_still_merge_in_place(tmp_path: Path) -> None:
+    c = _client(tmp_path)
+    base = c.get("/api/note?id=Notes/Med.md").json()["body"]
+    c.put("/api/notes", json={"id": "Notes/Med.md", "body": base + "\nRob 12am", "base": base})
+    out = c.put("/api/notes", json={"id": "Notes/Med.md", "body": base + "\nPred 7am", "base": base}).json()
+    assert not out.get("conflict_copy") and out["merged"] is True
+    body = c.get("/api/note?id=Notes/Med.md").json()["body"]
+    assert "Rob 12am" in body and "Pred 7am" in body
