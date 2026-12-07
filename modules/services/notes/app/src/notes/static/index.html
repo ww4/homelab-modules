@@ -3084,6 +3084,9 @@ body.selecting .pin{display:none}
         if (mine !== ed || !ed.loading || body === null) return;
         shown = true;
         loaded(body, false);
+        // Until the box answers, say this is the device copy: a stale copy
+        // must never pass for the note itself (2026-12-07).
+        if (!el.edSaved.textContent) el.edSaved.textContent = "Checking for newer changes…";
       }).then(function(){
         return api("GET", "/api/note?id=" + encodeURIComponent(id));
       }).then(function(full){
@@ -3091,6 +3094,7 @@ body.selecting .pin{display:none}
         var body = full.body;
         bodyPut(id, body, full.rev);
         if (!shown || ed.loading) { loaded(body, false); return; }
+        if (el.edSaved.textContent === "Checking for newer changes…") el.edSaved.textContent = "";
         if (body === ed.base) return;         // the device copy was current
         // The box has a newer version. Nothing typed yet: show it. Typed: keep
         // what is on screen — its base is the device copy, so the save merges
@@ -3103,7 +3107,8 @@ body.selecting .pin{display:none}
       }).catch(function(e){
         if (mine !== ed) return;
         if (shown) {
-          if (e && e.offline && !el.edSaved.textContent) el.edSaved.textContent = "Offline — editing the copy on this device";
+          if (e && e.offline && (!el.edSaved.textContent || el.edSaved.textContent === "Checking for newer changes…"))
+            el.edSaved.textContent = "Offline — editing the copy on this device";
           return;
         }
         ed.loadFailed = true;
