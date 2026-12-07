@@ -66,7 +66,10 @@ self.addEventListener("fetch", function (ev) {
   // Never cache the health probe — a cached 200 would claim the box is up.
   if (url.pathname === "/healthz") return;
 
-  // The shell: serve instantly from cache, refresh in the background.
+  // The shell: the box's current page when it answers within a few seconds,
+  // else the cached one. It was cache-first, which meant every load ran the
+  // PREVIOUS version and a reload after a deploy got the old code again —
+  // the page's own reload-on-new-build (2026-12-07) needs the new page.
   if (url.pathname === "/" || SHELL_URLS.indexOf(url.pathname) >= 0) {
     ev.respondWith(
       caches.match(req).then(function (hit) {
@@ -76,8 +79,11 @@ self.addEventListener("fetch", function (ev) {
             caches.open(SHELL).then(function (c) { c.put(req, copy); });
           }
           return res;
-        }).catch(function () { return hit; });
-        return hit || net;
+        });
+        if (!hit) return net;
+        // A dropped tunnel can hang rather than fail; don't wait on it.
+        var slow = new Promise(function (resolve) { setTimeout(function () { resolve(hit); }, 3000); });
+        return Promise.race([net.catch(function () { return hit; }), slow]);
       })
     );
   }

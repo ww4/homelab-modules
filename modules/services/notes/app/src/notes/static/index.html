@@ -1004,12 +1004,23 @@ body.selecting .pin{display:none}
     if (pref !== null) SHOW_SHARED = pref === "1";
   } catch (e) {}
 
+  // A dropped tunnel often HANGS rather than failing: the address still
+  // resolves, the packets just go nowhere. Without a deadline a note being
+  // opened sat on "Loading…" and a save stayed in flight indefinitely, so a
+  // request the box hasn't answered in 10 s is treated as offline. Retrying a
+  // save that did land is harmless: it carries its base, so it merges to the
+  // same text.
+  var API_TIMEOUT = 10000;
   function api(method, url, body){
+    var ctl = typeof AbortController === "function" ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function(){ ctl.abort(); }, API_TIMEOUT) : null;
     return fetch(url, {
       method: method,
       headers: body ? {"Content-Type":"application/json"} : undefined,
-      body: body ? JSON.stringify(body) : undefined
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctl ? ctl.signal : undefined
     }).then(function(r){
+      clearTimeout(timer);
       setNet(true);                       // the box answered, whatever it said
       if (!r.ok) {
         return r.json().catch(function(){ return {}; }).then(function(j){
@@ -1018,7 +1029,8 @@ body.selecting .pin{display:none}
       }
       return r.json();
     }, function(err){
-      setNet(false);                      // transport failed: unreachable
+      clearTimeout(timer);
+      setNet(false);                      // transport failed or timed out: unreachable
       try { err.offline = true; } catch (e) {}
       throw err;
     });
@@ -1090,7 +1102,7 @@ body.selecting .pin{display:none}
       applyListing(d);
       // Only the plain wall is worth keeping: a snapshot of a search result
       // would open the app next time showing someone's old query.
-      if (!q && view === "wall") snapSave(d);
+      if (!q && view === "wall") { snapSave(d); syncBodies(); }
     });
   }
 
@@ -2739,7 +2751,7 @@ body.selecting .pin{display:none}
         s.base = b;
       }
       if (typed) keep(s); else unkeep(s.id);
-      if (disk !== undefined) bodyPut(saved.id, disk);
+      if (disk !== undefined) bodyPut(saved.id, disk, saved.rev);
       s.fails = 0;
       if (s === ed) {
         el.edPath.textContent = saved.id + (saved.date ? "  ·  edited " + saved.date : "");
@@ -3063,9 +3075,10 @@ body.selecting .pin{display:none}
       draw();
     }
     function load(){
-      fullBody(id).then(function(body){
+      api("GET", "/api/note?id=" + encodeURIComponent(id)).then(function(full){
         if (mine !== ed) return;              // closed or switched while loading
-        bodyPut(id, body);
+        var body = full.body;
+        bodyPut(id, body, full.rev);
         loaded(body, false);
       }).catch(function(e){
         if (mine !== ed) return;
@@ -3095,15 +3108,19 @@ body.selecting .pin{display:none}
   }
 
   // ---- the copy of each note on this device ----
-  // Every body this device loads or saves is kept, so an open never depends
-  // on the box being reachable. A short note needs none of this: its preview
-  // on the wall IS its whole body (the server cuts previews at 500 chars and
-  // says so in `truncated`), and the wall itself is kept offline.
-  function bodyPut(id, body){
+  // Offline-first: this device keeps a copy of EVERY note on the wall, so an
+  // open never depends on the box being reachable. Short notes come whole in
+  // the listing (the server cuts previews at 500 chars and says so in
+  // `truncated`); the long ones are fetched in bulk after each listing, and
+  // again only when their `rev` changes. Every load and save refreshes the
+  // copy too. Stored in IndexedDB beside the wall snapshot, as "body:<id>".
+  var REVS = {};                      // id -> rev of the copy held here
+  function bodyPut(id, body, rev){
+    REVS[id] = rev || null;
     return db().then(function(dbh){
       return new Promise(function(res){
         var t = dbh.transaction("snap", "readwrite");
-        t.objectStore("snap").put({at: Date.now(), body: body}, "body:" + id);
+        t.objectStore("snap").put({at: Date.now(), body: body, rev: rev || null}, "body:" + id);
         t.oncomplete = function(){ res(); };
         t.onerror = function(){ res(); };
       });
@@ -3113,18 +3130,56 @@ body.selecting .pin{display:none}
     return db().then(function(dbh){
       return new Promise(function(res){
         var rq = dbh.transaction("snap").objectStore("snap").get("body:" + id);
-        rq.onsuccess = function(){ res(rq.result && typeof rq.result.body === "string" ? rq.result.body : null); };
+        rq.onsuccess = function(){ var r = rq.result; res(r && typeof r.body === "string" ? r : null); };
         rq.onerror = function(){ res(null); };
       });
     }).catch(function(){ return null; });
   }
+  function loadRevs(){
+    return db().then(function(dbh){
+      return new Promise(function(res){
+        var cur = dbh.transaction("snap").objectStore("snap")
+          .openCursor(IDBKeyRange.bound("body:", "body:￿"));
+        cur.onsuccess = function(){
+          var c = cur.result;
+          if (!c) { res(); return; }
+          REVS[String(c.key).slice(5)] = (c.value && c.value.rev) || null;
+          c.continue();
+        };
+        cur.onerror = function(){ res(); };
+      });
+    }).catch(function(){});
+  }
+  var syncingBodies = false;
+  function syncBodies(){
+    if (syncingBodies) return Promise.resolve();
+    syncingBodies = true;
+    return loadRevs().then(function(){
+      var want = NOTES.filter(function(n){
+        return n.truncated && n.rev && REVS[n.id] !== n.rev && !n.pending;
+      }).map(function(n){ return n.id; });
+      var chunks = [];
+      for (var i = 0; i < want.length; i += 100) chunks.push(want.slice(i, i + 100));
+      return chunks.reduce(function(chain, ids){
+        return chain.then(function(){
+          return api("POST", "/api/bodies", {ids: ids}).then(function(d){
+            return Promise.all(Object.keys(d.bodies || {}).map(function(id){
+              return bodyPut(id, d.bodies[id].body, d.bodies[id].rev);
+            }));
+          });
+        });
+      }, Promise.resolve());
+    }).then(function(){ syncingBodies = false; },
+            function(){ syncingBodies = false; });
+  }
   function localBody(n){
     if (!n) return Promise.resolve(null);
     return bodyGet(n.id).then(function(kept){
+      if (kept && n.rev && kept.rev === n.rev) return kept.body;
       // The wall's copy is refreshed with every listing, so for a short note
       // it is the newer of the two.
       if (!n.truncated && typeof n.preview === "string") return n.preview;
-      if (kept !== null) return kept;
+      if (kept) return kept.body;
       // Last resort: the base an unsaved edit was made on is a real body.
       var st = stashAll()[n.id];
       return st && typeof st.base === "string" ? st.base : null;
@@ -3979,6 +4034,35 @@ body.selecting .pin{display:none}
     rsT = setTimeout(function(){ if (!ed) render(); }, 150);
   });
 
+  // ---- never keep running an old version ----
+  // A tab or Dock app left open runs whatever it loaded, for days. On
+  // 2026-12-06 a MacBook was most likely still on the version that threw
+  // away an unsaved edit when a note was closed — fixed 11-27, but that
+  // window never reloaded. The server stamps the page with its build; when
+  // the box serves a different one, reload. Only with no note open (an open
+  // note would be interrupted) and only once the box has answered (so the
+  // new page can actually be fetched). Unsaved edits are on the device and
+  // survive the reload.
+  var BUILD = "__NOTES_BUILD__";
+  function checkVersion(){
+    if (ed || BUILD.indexOf("__") === 0) return;
+    api("GET", "/api/version").then(function(d){
+      if (!d || !d.build || d.build === BUILD || ed) return;
+      return flushStash().then(function(){ if (!ed) location.reload(); });
+    }).catch(function(){});
+  }
+  document.addEventListener("visibilitychange", function(){
+    if (document.visibilityState === "visible") checkVersion();
+  });
+  setInterval(checkVersion, 10 * 60 * 1000);
+
+  // Ask the browser not to clear this site's storage under pressure (Safari
+  // otherwise may, for a site not visited in a while). It holds the copy of
+  // every note and any edit the box hasn't received yet.
+  try {
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function(){});
+  } catch (e) {}
+
   el.wall.appendChild(node("div", "empty", "Loading notes…"));
   loadPending().then(drain).then(flushStash);
 
@@ -3994,6 +4078,7 @@ body.selecting .pin{display:none}
   }).catch(function(){});
 
   refresh().then(function(){
+    checkVersion();
     // A browser that has never said who it is, or a sign-in no account
     // claims, gets the OVERLAY rather than a popover tucked under an icon:
     // on a fresh load it is the only question worth answering. Everything
