@@ -123,3 +123,26 @@ def reconcile(base: str | None, mine: str, current: str) -> tuple[str, bool, boo
         return mine, False, True
     body, clean = merge3(base, mine, current)
     return body, True, clean
+
+
+def _touched(base: list[str], other: list[str]) -> set[int]:
+    """Indices of base lines that `other` changed or removed."""
+    kept: set[int] = set()
+    for a, _b, size in SequenceMatcher(None, base, other, autojunk=False).get_matching_blocks():
+        kept.update(range(a, a + size))
+    return set(range(len(base))) - kept
+
+
+def edits_collide(base: str | None, mine: str, theirs: str) -> bool:
+    """Did both sides change or remove the SAME existing line(s)?
+
+    merge3 also reports "not clean" when both sides only ADDED lines at the
+    same spot (two phones each adding an item to the end of a list). Keeping
+    both additions is exactly right there, so that is not a collision. A
+    collision is when an existing line was edited on both sides — one ticks
+    "bread", the other renames it — and only a person can say which is meant.
+    """
+    if base is None:
+        return False
+    b, m, t = _norm(base), _norm(mine), _norm(theirs)
+    return bool(_touched(b, m) & _touched(b, t))

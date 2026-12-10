@@ -69,6 +69,9 @@ class Note:
     filed: bool
     author: str
     had_h1: bool
+    # Set on a note that is a conflicting copy of another, kept instead of
+    # overwriting it, so a person can compare the two and keep what they need.
+    conflict_of: str = ""
 
     def public(self) -> dict:
         d = asdict(self)
@@ -244,6 +247,7 @@ def read(space: Path, rel: str, *, allow_trash: bool = False) -> Note:
         shared=(_fm_get(fm, "shared") or "").lower() in TRUE,
         author=(_fm_get(fm, "author") or HUMAN).strip().lower(),
         had_h1=had_h1,
+        conflict_of=(_fm_get(fm, "conflict_of") or "").strip(),
     )
 
 
@@ -707,3 +711,18 @@ def listing(space: Path, query: str | None = None) -> list[Note]:
     else:
         out.sort(key=lambda n: (n.date, n.id), reverse=True)
     return out
+
+
+def save_conflict_copy(space: Path, of: Note, body: str, *, title: str | None = None) -> Note:
+    """Keep a write that can't be merged as its OWN note, beside the original.
+
+    Nothing is refused and nothing is overwritten: the original stays as it
+    is, the incoming text lands here, and the app shows the pair for a
+    person to reconcile (Chris, 2026-12-07: "we shouldn't refuse to write
+    though. That's how stuff gets lost").
+    """
+    when = datetime.now().strftime("%Y-%m-%d %H:%M")
+    name = (title if title is not None else of.title) or "Untitled"
+    copy = create(space, f"{name} (conflicting copy {when})", body, author=of.author)
+    set_fields(space, copy.id, conflict_of=of.id, shared="true" if of.shared else None)
+    return read(space, copy.id)

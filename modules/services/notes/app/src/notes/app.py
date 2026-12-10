@@ -324,10 +324,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # unchecked every item. Refuse it; the message tells that device
             # to reload, which gets it the current app.
             if req.base is None and merge._norm(current) != merge._norm(req.body):
-                log.warning("refused a blind overwrite of %s by %s (out-of-date app)", req.id, actor)
-                raise HTTPException(
-                    409, "this copy of the app is out of date. Reload it (close and reopen) and make the change again")
+                # Don't refuse it either — a refused write is how text gets
+                # lost. Keep it as a conflicting copy beside the original and
+                # answer with the COPY: the old page adopts that id, so its
+                # later saves keep landing there and not on the original.
+                copy = store.save_conflict_copy(space, store.read(space, req.id), req.body, title=req.title)
+                log.warning("kept a blind overwrite of %s by %s as conflicting copy %s (out-of-date app)",
+                            req.id, actor, copy.id)
+                out = copy.summary()
+                out["saved_body"] = copy.body
+                out["merged"] = False
+                out["conflict_copy"] = True
+                return out
             body, merged, clean = merge.reconcile(req.base, req.body, current)
+            if merged and not clean and merge.edits_collide(req.base, req.body, current):
+                # Both sides changed the same lines. Interleaving the two
+                # versions in one note left a person to spot the doubled lines
+                # on their own; keep this save as a conflicting copy instead,
+                # with the original untouched, and let them compare the two.
+                copy = store.save_conflict_copy(space, store.read(space, req.id), req.body, title=req.title)
+                log.warning("kept an overlapping edit of %s by %s as conflicting copy %s",
+                            req.id, actor, copy.id)
+                out = copy.summary()
+                out["saved_body"] = copy.body
+                out["merged"] = False
+                out["conflict_copy"] = True
+                return out
         note = store.write(
             space, req.id,
             title=req.title, body=body,
