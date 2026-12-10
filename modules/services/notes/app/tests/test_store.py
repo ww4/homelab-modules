@@ -120,10 +120,12 @@ def test_retitling_a_note_without_an_h1_adds_one(space):
     assert (space / rel).read_text().count("# Camping kit v2") == 1
 
 
-def test_create_lands_in_inbox_and_is_unique(space):
+def test_create_lands_in_notes_and_is_unique(space):
     a = store.create(space, "shelf plan", "blue pearl")
     b = store.create(space, "shelf plan", "white")
-    assert a.id.startswith("Inbox/") and a.id.endswith(".md")
+    # Notes/, not Inbox/: the daybook files Inbox/ away overnight.
+    assert a.id.startswith("Notes/") and a.id.endswith(".md")
+    assert a.uid and a.uid != b.uid
     assert a.id != b.id
     assert store.read(space, a.id).body == "blue pearl"
 
@@ -575,8 +577,8 @@ def test_census_scoped_to_mine_counts_only_my_notes(space):
     store.write(space, "Keep/2017-03-04 Camping kit.md", category="travel")
     mine = store.census(space, scope="mine", me="sam", show_shared=False)
     theirs = store.census(space, scope="mine", me="ana", show_shared=False)
-    assert theirs == {"inbox": 1}
-    assert "inbox" not in mine or mine.get("inbox", 0) == 0
+    assert theirs == {"notes": 1}
+    assert "notes" not in mine or mine.get("notes", 0) == 0
     assert mine.get("travel") == 1
 
 
@@ -585,8 +587,8 @@ def test_mine_includes_the_shared_space_when_asked(space):
     store.write(space, n.id, shared=True)
     with_shared = store.census(space, scope="mine", me="sam", show_shared=True)
     without = store.census(space, scope="mine", me="sam", show_shared=False)
-    assert with_shared.get("inbox") == 1
-    assert without.get("inbox") is None
+    assert with_shared.get("notes") == 1
+    assert without.get("notes") is None
 
 
 def test_census_all_counts_everything_including_the_agent(space):

@@ -20,9 +20,11 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import secrets
 import tempfile
 import unicodedata
 from dataclasses import dataclass, asdict
+from difflib import SequenceMatcher
 from datetime import date, datetime
 from pathlib import Path
 
@@ -72,6 +74,14 @@ class Note:
     # Set on a note that is a conflicting copy of another, kept instead of
     # overwriting it, so a person can compare the two and keep what they need.
     conflict_of: str = ""
+    # The note's persistent identity, which survives a move or a rename. The
+    # path (``id``) does not: the daybook files Inbox/ notes into Notes/, a
+    # retitle renames the file, and on 2026-12-09 a phone holding the OLD path
+    # turned an edit into a second copy of the list. See NOTE_ID_KEY.
+    uid: str = ""
+    # Set on a copy kept because the note it was saved to could not be found
+    # at all -- moved AND unrecognisable, or deleted. Holds the old path.
+    orphan_of: str = ""
 
     def public(self) -> dict:
         d = asdict(self)
@@ -103,6 +113,21 @@ def body_rev(body: str) -> str:
     changed without downloading them all again.
     """
     return hashlib.sha1(body.encode("utf-8")).hexdigest()[:16]
+
+
+# The frontmatter key holding a note's persistent id. A Keep import already
+# carries one (``keep_id``, Keep's own id, unique across the space), so that
+# is reused rather than duplicated; every other note gets ``id:`` -- at
+# creation from now on, and once, by ``backfill_ids``, for older ones.
+NOTE_ID_KEY = "id"
+
+
+def new_uid() -> str:
+    return secrets.token_hex(8)
+
+
+def _uid_of(fm: list[str]) -> str:
+    return (_fm_get(fm, NOTE_ID_KEY) or _fm_get(fm, "keep_id") or "").strip()
 
 
 def _split_frontmatter(text: str) -> tuple[list[str], str]:
@@ -248,6 +273,8 @@ def read(space: Path, rel: str, *, allow_trash: bool = False) -> Note:
         author=(_fm_get(fm, "author") or HUMAN).strip().lower(),
         had_h1=had_h1,
         conflict_of=(_fm_get(fm, "conflict_of") or "").strip(),
+        uid=_uid_of(fm),
+        orphan_of=(_fm_get(fm, "orphan_of") or "").strip(),
     )
 
 
@@ -405,24 +432,34 @@ def _slug(title: str) -> str:
     return s[:60] or "note"
 
 
+# Where a note made in this app is written. It was Inbox/, a leftover from
+# SilverBullet's new-page button -- but the morning daybook files everything
+# in Inbox/ into Notes/, so every note made here moved out from under the
+# devices holding it, the day after it was written (2026-12-09). Inbox/ stays
+# the drop box for captures that are MEANT to be filed.
+NEW_NOTE_DIR = "Notes"
+
+
 def create(space: Path, title: str, body: str, author: str | None = None) -> Note:
     stamp = datetime.now().strftime("%Y-%m-%d")
     # An untitled note needs a unique filename but must not acquire a title
     # from it, so it uses the same all-digits stem the Keep import uses —
     # which _title_from_name reads back as "no title" rather than as "note".
-    base = (f"Inbox/{stamp} {_slug(title)}" if title.strip()
-            else f"Inbox/{stamp} {int(datetime.now().timestamp() * 1_000_000)}")
+    base = (f"{NEW_NOTE_DIR}/{stamp} {_slug(title)}" if title.strip()
+            else f"{NEW_NOTE_DIR}/{stamp} {int(datetime.now().timestamp() * 1_000_000)}")
     rel = f"{base}.md"
     n = 2
     while paths.resolve(space, rel).exists():
         rel = f"{base} ({n}).md"
         n += 1
     path = paths.resolve(space, rel)
-    out: list[str] = []
-    # Only write the key when the device said who it is. No key reads as the owner,
-    # which is what every note predating device identity is.
+    # Every note is born with its persistent id; only write the author when
+    # the device said who it is. No author key reads as the owner, which is
+    # what every note predating device identity is.
+    fm = [f"{NOTE_ID_KEY}: {new_uid()}"]
     if author and author != HUMAN:
-        out += ["---", f"author: {author}", "---", ""]
+        fm.append(f"author: {author}")
+    out: list[str] = ["---", *fm, "---", ""]
     # A title is optional here too — no "Untitled" is invented for a note that
     # is just a thought and a body.
     if title.strip():
@@ -718,7 +755,7 @@ def save_conflict_copy(space: Path, of: Note, body: str, *, title: str | None = 
 
     Nothing is refused and nothing is overwritten: the original stays as it
     is, the incoming text lands here, and the app shows the pair for a
-    person to reconcile (Chris, 2026-12-07: "we shouldn't refuse to write
+    person to reconcile (the owner, 2026-12-07: "we shouldn't refuse to write
     though. That's how stuff gets lost").
     """
     when = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -726,3 +763,147 @@ def save_conflict_copy(space: Path, of: Note, body: str, *, title: str | None = 
     copy = create(space, f"{name} (conflicting copy {when})", body, author=of.author)
     set_fields(space, copy.id, conflict_of=of.id, shared="true" if of.shared else None)
     return read(space, copy.id)
+
+
+def save_orphan_copy(space: Path, old_id: str, body: str, *, title: str | None = None,
+                     author: str | None = None) -> Note:
+    """Keep a save whose note can't be found, as a note of its own -- MARKED.
+
+    The last resort after the id and the similarity match both fail: the
+    note was deleted, or moved and changed past recognising. The text is not
+    thrown away, and it does not turn up as a silent second card either
+    (which is what happened on 2026-12-09): the title says what it is,
+    ``orphan_of`` names the path it was meant for, and the app shows it as a
+    recovered copy until someone keeps or discards it.
+    """
+    when = datetime.now().strftime("%Y-%m-%d %H:%M")
+    name = (title or "").strip() or _title_from_name(old_id) or "Untitled"
+    copy = create(space, f"{name} (recovered copy {when})", body, author=author)
+    set_fields(space, copy.id, orphan_of=old_id)
+    return read(space, copy.id)
+
+
+# ---- finding a note that is no longer where a device thinks it is ----
+#
+# A device holds a note by its PATH, and the path is not an identity: other
+# writers move and rename files. When a save or an open names a path that
+# is gone (or now holds a different note), the note is looked for, in order:
+#   1. by its persistent id (``uid``), which the device sends alongside;
+#   2. for a note that has none, by content -- the body the device's edit
+#      was based on -- the way git spots a rename. Only a single close
+#      match is accepted.
+# Only when both fail does a save become a marked copy (save_orphan_copy).
+
+# How alike the device's base and a candidate must be, as a line-level
+# difflib ratio. git's rename default is 50%; this corpus warrants stricter.
+# Measured on the live space 2026-12-09 (1,420 notes): no two notes are 70%
+# alike, while four are 50% alike -- so 50% would let a short note "find" a
+# different one. A real moved note scores near 1.0 (one line added to a
+# 154-line list is 0.997).
+SIMILAR_MIN = 0.7
+# Below this many non-blank lines a ratio says little: "milk" is 100% alike
+# to any other note that just says "milk".
+SIMILAR_MIN_LINES = 3
+
+
+def _lines(text: str) -> list[str]:
+    return [line.strip() for line in text.split("\n") if line.strip()]
+
+
+def find_by_uid(space: Path, uid: str) -> str | None:
+    """The path of the one live card note carrying this id, or None.
+
+    Two files carrying one id (a note copied by hand) is not an answer.
+    """
+    if not uid:
+        return None
+    hits = [n.id for n in listing(space) if n.uid == uid]
+    return hits[0] if len(hits) == 1 else None
+
+
+def find_similar(space: Path, text: str, *, uid: str = "") -> str | None:
+    """The path of the single card note whose body is close to `text`.
+
+    A candidate that carries a DIFFERENT id is a different note, however
+    alike, and is never considered.
+    """
+    want = _lines(text)
+    if len(want) < SIMILAR_MIN_LINES:
+        return None
+    hits: list[str] = []
+    for n in listing(space):
+        if uid and n.uid and n.uid != uid:
+            continue
+        sm = SequenceMatcher(None, want, _lines(n.body), autojunk=False)
+        if sm.real_quick_ratio() < SIMILAR_MIN or sm.quick_ratio() < SIMILAR_MIN:
+            continue
+        if sm.ratio() >= SIMILAR_MIN:
+            hits.append(n.id)
+            if len(hits) > 1:
+                return None             # ambiguous: refuse to guess
+    return hits[0] if hits else None
+
+
+def locate(space: Path, rel: str, uid: str | None, text: str | None) -> tuple[str | None, str]:
+    """Where the note a device calls `rel` lives now: (path or None, how).
+
+    `how` is "here", "id" or "similar". `rel` itself is the answer while it
+    exists and is the same note -- a path freed by a move can be taken by a
+    NEW note, and writing there would land an edit on the wrong list.
+    """
+    uid = (uid or "").strip()
+    try:
+        here = paths.resolve(space, rel)
+    except paths.PathError:
+        here = None
+    if here is not None and here.exists():
+        if not uid:
+            return rel, "here"
+        now = read(space, rel).uid
+        if not now or now == uid:
+            return rel, "here"
+    found = find_by_uid(space, uid)
+    if found:
+        return found, "id"
+    if text is not None:
+        found = find_similar(space, text, uid=uid)
+        if found and found != rel:
+            return found, "similar"
+    return None, ""
+
+
+def backfill_ids(space: Path, *, dry_run: bool = False) -> list[tuple[str, str]]:
+    """Give every card note without an id one, once. Returns (path, id) pairs.
+
+    LINE BY LINE, like every frontmatter edit here: one ``id:`` line is
+    inserted at the end of the existing frontmatter (or a three-line block is
+    put in front of a file that has none) and every other byte is kept.
+    Notes carrying a ``keep_id`` already have their id and are not touched.
+    """
+    done: list[tuple[str, str]] = []
+    for rel, p in _walk(space):
+        raw = p.read_text(encoding="utf-8", errors="replace")
+        fm, _ = _split_frontmatter(raw)
+        if _uid_of(fm):
+            continue
+        uid = new_uid()
+        lines = raw.split("\n")
+        # By structure, not by `fm`: an EMPTY block ("---" twice) parses to
+        # no keys, and a second block put in front of it would push those
+        # two lines into the body.
+        close = (next((i for i in range(1, len(lines)) if lines[i].strip() == FM_DELIM), None)
+                 if lines[0].strip() == FM_DELIM else None)
+        if close is not None:
+            lines.insert(close, f"{NOTE_ID_KEY}: {uid}")
+            text = "\n".join(lines)
+        else:
+            text = f"{FM_DELIM}\n{NOTE_ID_KEY}: {uid}\n{FM_DELIM}\n" + raw
+        if not dry_run:
+            # Keep the modification time: a note with no `date:` key is dated
+            # by it, and the first run on the live space put 60 notes at the
+            # top of the wall as "edited today" (2026-12-09).
+            st = p.stat()
+            _atomic_write(p, text)
+            os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+        done.append((rel, uid))
+    return done
