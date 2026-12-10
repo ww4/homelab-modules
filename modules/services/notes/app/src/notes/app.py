@@ -132,6 +132,11 @@ class NoteWrite(NoteRef):
     # The body this edit started from. Present, it makes a save a MERGE when
     # someone else wrote in between, instead of overwriting them.
     base: str | None = Field(default=None, max_length=1_000_000)
+    # The note's persistent id. The path in `id` is only where the device
+    # last saw the note; this is how it is found after a move or rename.
+    uid: str | None = Field(default=None, max_length=64)
+    # Clears the "recovered copy" mark: the person has decided to keep it.
+    unmark: bool | None = None
 
 
 class BodiesReq(BaseModel):
@@ -266,12 +271,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.get("/api/note")
-    async def get_note(id: str):
-        """One note, with its real body. The editor calls this on open."""
-        if not paths.resolve(space, id).exists():
+    async def get_note(id: str, uid: str | None = None):
+        """One note, with its real body. The editor calls this on open.
+
+        A device opening a note from its own copy may hold a path the note
+        has since moved from; with the note's `uid` it is found where it is
+        now, and `moved_from` tells the device to re-key its copy.
+        """
+        paths.resolve(space, id)                     # out of scope is still an error
+        rel, how = store.locate(space, id, uid, None)
+        if rel is None:
             raise HTTPException(404, "no such note")
-        out = store.read(space, id).public()
+        out = store.read(space, rel).public()
         out["rev"] = store.body_rev(out["body"])
+        if rel != id:
+            log.info("open %s: moved to %s (found by %s)", id, rel, how)
+            out["moved_from"] = id
         return out
 
     @app.post("/api/bodies")
@@ -311,9 +326,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.put("/api/notes")
     async def update_note(req: NoteWrite, request: Request):
-        if not paths.resolve(space, req.id).exists():
-            raise HTTPException(404, "no such note")
         actor = who(request, cfg, roster()) or store.HUMAN
+        # The path a device names is where the note WAS when it last looked.
+        # Another writer may have moved or renamed it since (2026-12-09: the
+        # daybook filed a new list into Notes/, the phone's edit 404'd, and
+        # its retry made a second copy). Find it by id, then by content.
+        paths.resolve(space, req.id)                 # out of scope is still an error
+        moved_from = None
+        rel, how = store.locate(space, req.id, req.uid,
+                                req.base if req.base is not None else req.body)
+        if rel is None:
+            if req.body is None:
+                raise HTTPException(404, "no such note")
+            # Deleted, or moved and changed past recognising. Keep the text,
+            # as a note that SAYS what it is -- never a silent second card.
+            copy = store.save_orphan_copy(space, req.id, req.body, title=req.title, author=actor)
+            log.warning("save for %s by %s: note not found by path, id or content; "
+                        "kept as recovered copy %s", req.id, actor, copy.id)
+            out = copy.summary()
+            out["saved_body"] = copy.body
+            out["merged"] = False
+            out["orphan_copy"] = True
+            return out
+        if rel != req.id:
+            log.info("save for %s by %s: note moved to %s (found by %s)", req.id, actor, rel, how)
+            moved_from = req.id
+            req.id = rel
+        if req.unmark:
+            store.set_fields(space, req.id, orphan_of=None)
         body, merged, clean = req.body, False, True
         if req.body is not None:
             current = store.read(space, req.id).body
@@ -335,6 +375,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 out["saved_body"] = copy.body
                 out["merged"] = False
                 out["conflict_copy"] = True
+                if moved_from:
+                    out["moved_from"] = moved_from
                 return out
             body, merged, clean = merge.reconcile(req.base, req.body, current)
             if merged and not clean and merge.edits_collide(req.base, req.body, current):
@@ -349,6 +391,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 out["saved_body"] = copy.body
                 out["merged"] = False
                 out["conflict_copy"] = True
+                if moved_from:
+                    out["moved_from"] = moved_from
                 return out
         note = store.write(
             space, req.id,
@@ -370,6 +414,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # next save on it.
             out["saved_body"] = note.body
             out["merged"] = merged
+        if moved_from:
+            # The device re-keys its copy and stash to the new path, so its
+            # next save goes straight there.
+            out["moved_from"] = moved_from
         return out
 
     @app.get("/api/trash")

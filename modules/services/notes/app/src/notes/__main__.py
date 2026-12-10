@@ -54,8 +54,23 @@ def check_exposure(cfg: Settings) -> str | None:
     )
 
 
+def backfill(argv: list[str]) -> None:
+    """``notes backfill-ids [--dry-run]``: give every card note without a
+    persistent id one. Safe to re-run; a note that has an id is skipped."""
+    from pathlib import Path
+    from . import store
+    cfg = Settings()
+    done = store.backfill_ids(Path(cfg.space_dir), dry_run="--dry-run" in argv)
+    for rel, uid in done:
+        print(f"{uid}  {rel}")
+    print(f"{len(done)} note(s) {'would get' if '--dry-run' in argv else 'given'} an id", file=sys.stderr)
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    if sys.argv[1:2] == ["backfill-ids"]:
+        backfill(sys.argv[2:])
+        return
     cfg = Settings()
     problem = check_exposure(cfg)
     if problem:

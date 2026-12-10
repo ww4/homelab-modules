@@ -1128,8 +1128,13 @@ body.selecting .pin{display:none}
   }
 
   // One note's real body, for the editor and for any write that rewrites it.
-  function fullBody(id){
-    return api("GET", "/api/note?id=" + encodeURIComponent(id)).then(function(n){ return n.body; });
+  // A note's path is only where it was last seen; `uid` is what finds it
+  // after another writer moves or renames the file.
+  function noteUrl(id, uid){
+    return "/api/note?id=" + encodeURIComponent(id) + (uid ? "&uid=" + encodeURIComponent(uid) : "");
+  }
+  function fullBody(id, uid){
+    return api("GET", noteUrl(id, uid)).then(function(n){ return n.body; });
   }
 
   function fail(what, e){
@@ -1143,7 +1148,7 @@ body.selecting .pin{display:none}
     var before = {};
     for (var k in patch) { before[k] = n[k]; n[k] = patch[k]; }
     render();
-    var req = {id:n.id};
+    var req = {id:n.id, uid:n.uid};
     for (var k2 in patch) req[k2] = patch[k2];
     return api("PUT", "/api/notes", req).then(function(saved){
       for (var k3 in saved) n[k3] = saved[k3];
@@ -1327,11 +1332,11 @@ body.selecting .pin{display:none}
     // line numbers are not the server's. Open it: the editor ticks the right
     // line and saves it with the rest.
     if (n.unsaved) { open(n.id); return; }
-    fullBody(n.id).then(function(body){
+    fullBody(n.id, n.uid).then(function(body){
       var lines = body.split("\n");
       if (!/\[([ xX])\]/.test(lines[idx] || "")) throw new Error("that line moved — reopen the note");
       lines[idx] = lines[idx].replace(/\[([ xX])\]/, function(_, c){ return c.toLowerCase() === "x" ? "[ ]" : "[x]"; });
-      return api("PUT", "/api/notes", {id:n.id, body:lines.join("\n"), base:body});
+      return api("PUT", "/api/notes", {id:n.id, uid:n.uid, body:lines.join("\n"), base:body});
     }).then(function(saved){
       for (var k in saved) n[k] = saved[k];
       render();
@@ -1373,8 +1378,9 @@ body.selecting .pin{display:none}
     c.appendChild(box);
 
     var meta = node("div", "meta");
-    if (n.conflict_of) c.classList.add("pending");
-    meta.appendChild(node("span", "cat", n.pending ? "queued" : st ? "not saved yet" : n.conflict_of ? "conflicting copy" : n.cat));
+    if (n.conflict_of || n.orphan_of) c.classList.add("pending");
+    meta.appendChild(node("span", "cat", n.pending ? "queued" : st ? "not saved yet"
+      : n.conflict_of ? "conflicting copy" : n.orphan_of ? "recovered copy" : n.cat));
     // Say who wrote it only when that is not you — otherwise every card on
     // your own wall carries your own name, which is noise.
     if (!n.pending && n.author !== meName()) meta.appendChild(node("span", "by", nameOf(n.author)));
@@ -1483,7 +1489,7 @@ body.selecting .pin{display:none}
     var done = 0, failed = 0;
     items.reduce(function(chain, x){
       return chain.then(function(){
-        return api("PUT", "/api/notes", Object.assign({id: x.id}, patch))
+        return api("PUT", "/api/notes", Object.assign({id: x.id, uid: x.uid}, patch))
           .then(function(){ done++; }).catch(function(){ failed++; });
       });
     }, Promise.resolve()).then(function(){
@@ -1494,7 +1500,7 @@ body.selecting .pin{display:none}
       toast(label + " " + done, undoPatch ? function(){
         items.reduce(function(c, x){
           return c.then(function(){
-            return api("PUT", "/api/notes", Object.assign({id: x.id}, undoPatch)).catch(function(){});
+            return api("PUT", "/api/notes", Object.assign({id: x.id, uid: x.uid}, undoPatch)).catch(function(){});
           });
         }, Promise.resolve()).then(refresh);
       } : null);
@@ -1810,7 +1816,7 @@ body.selecting .pin{display:none}
       if (orderForMe(x) !== want) {
         x.pin_order = x.pin_order || {};
         x.pin_order[meName()] = want;          // optimistic, for this viewer
-        writes.push({id: x.id, order: want});
+        writes.push({id: x.id, uid: x.uid, order: want});
       }
     });
     render();
@@ -1970,7 +1976,7 @@ body.selecting .pin{display:none}
       return {
         id: "pending:" + p.key, title: p.title, preview: p.body,
         lines: p.body.split("\n").filter(function(l){ return l.trim(); }).length,
-        truncated: p.body.length > 700, cat: "inbox", author: meName(),
+        truncated: p.body.length > 700, cat: "notes", author: meName(),
         date: new Date(p.at).toISOString().slice(0, 10),
         pinned: false, archived: false, pending: true
       };
@@ -2705,7 +2711,7 @@ body.selecting .pin{display:none}
     if (!s || s.loading) return;            // the placeholder is not the note
     var t = titleOf(s), b = bodyOf(s), all = stashAll();
     if (!s.id && !t && !b.trim()) return;
-    all[stashKey(s)] = {id:s.id || null, title:t, body:b, base:s.base, qk:s.queueKey, at:Date.now()};
+    all[stashKey(s)] = {id:s.id || null, uid:s.uid || null, title:t, body:b, base:s.base, qk:s.queueKey, at:Date.now()};
     stashSet(all);
   }
   function unkeep(key, onlyIfBody){
@@ -2736,16 +2742,28 @@ body.selecting .pin{display:none}
     if (!s.id && !t && !b.trim()) return Promise.resolve();   // nothing typed yet
     s.busy = true; s.again = false;
     var p = s.id
-      ? api("PUT", "/api/notes", {id:s.id, title:t || "Untitled", body:b, base:s.base})
+      ? api("PUT", "/api/notes", {id:s.id, uid:s.uid || null, title:t || "Untitled", body:b, base:s.base})
       : api("POST", "/api/notes", {title:t || "Untitled", body:b});
     s.flight = p.then(function(saved){
       var wasNew = !s.id, disk = saved.saved_body, merged = saved.merged;
-      var origId = s.id, copied = !!saved.conflict_copy;
+      var origId = s.id, copied = !!saved.conflict_copy, orphan = !!saved.orphan_copy;
+      var moved = saved.moved_from;
       delete saved.saved_body; delete saved.merged; delete saved.conflict_copy;
+      delete saved.orphan_copy; delete saved.moved_from;
       // A new note gets its real path from the server; adopt it so the next
       // keystroke updates rather than creating a second file. The same for a
       // save kept as a conflicting copy: the editing continues on the copy.
-      s.id = saved.id; s.note = saved;
+      // And for a note another writer MOVED: the server found it by its id
+      // and saved it there, so this device's copy follows it.
+      s.id = saved.id; s.uid = saved.uid || s.uid; s.note = saved;
+      if (moved || orphan) {
+        unkeep(origId);
+        forgetNote(origId);
+      }
+      if (orphan && s === ed) {
+        drawConflict();
+        toast("That note was moved or deleted, so your changes were kept as a recovered copy — nothing was lost", null);
+      }
       if (copied) {
         unkeep(origId);                     // the text is safe on the box now, in the copy
         if (s === ed) {
@@ -2837,8 +2855,13 @@ body.selecting .pin{display:none}
         if (!r.id) {
           return enqueue(r.title || "Untitled", r.body, r.qk).then(function(){ unkeep(key); });
         }
-        return api("PUT", "/api/notes", {id:r.id, title:r.title || "Untitled", body:r.body, base:r.base})
-          .then(function(){ unkeep(key, r.body); wrote = true; })
+        return api("PUT", "/api/notes", {id:r.id, uid:r.uid || null, title:r.title || "Untitled", body:r.body, base:r.base})
+          .then(function(saved){
+            unkeep(key, r.body); wrote = true;
+            if (saved && (saved.moved_from || saved.orphan_copy)) forgetNote(r.id);
+            if (saved && saved.orphan_copy)
+              toast("A note you edited was moved or deleted — your changes were kept as “" + (saved.title || "Untitled") + "”", null);
+          })
           .catch(function(e){
             // The note was deleted meanwhile: its text becomes a new note
             // rather than being thrown away with it.
@@ -3061,10 +3084,10 @@ body.selecting .pin{display:none}
     // The wall holds previews, so the editor fetches the real body. Until it
     // lands the note is NOT editable -- typing into a preview and saving it
     // would truncate the file.
-    ed = {id:id || null, note:n, base:"", busy:false, loading:!!n, blocks:parseBlocks(""), raw:null,
+    ed = {id:id || null, uid:(n && n.uid) || null, note:n, base:"", busy:false, loading:!!n, blocks:parseBlocks(""), raw:null,
           nk: Date.now().toString(36) + Math.random().toString(36).slice(2, 8)};
     el.edTitle.value = n ? n.title : "";
-    el.edPath.textContent = (n ? n.id : "Inbox/" + new Date().toISOString().slice(0, 10) + "-new-note.md")
+    el.edPath.textContent = (n ? n.id : "Notes/" + new Date().toISOString().slice(0, 10) + "-new-note.md")
       + (n && n.date ? "  ·  edited " + n.date : "");
     el.edSaved.textContent = "";   // this one is save STATUS; the date is on the path line
     el.edCat.value = "";
@@ -3085,7 +3108,7 @@ body.selecting .pin{display:none}
       setTimeout(drawConflict, 0);          // after the rows are drawn
       // Edits made here that never reached the server come back, and save —
       // against the base they were made on, so anything written since merges.
-      var st = stashAll()[id];
+      var st = stashAll()[id] || (ed.id !== id ? stashAll()[ed.id] : null);
       if (st && st.body !== body) {
         ed.base = typeof st.base === "string" ? st.base : body;
         ed.blocks = parseBlocks(st.body);
@@ -3102,7 +3125,7 @@ body.selecting .pin{display:none}
     // Offline-first: the copy on this device is shown AT ONCE, and the box
     // is asked in the background. Waiting for the box first meant a dropped
     // tunnel held every open on "Loading…" for the full 10 s timeout before
-    // the device copy appeared (Chris, 2026-12-07).
+    // the device copy appeared (the owner, 2026-12-07).
     function load(){
       var shown = false;
       localBody(n).then(function(body){
@@ -3113,11 +3136,25 @@ body.selecting .pin{display:none}
         // must never pass for the note itself (2026-12-07).
         if (!el.edSaved.textContent) el.edSaved.textContent = "Checking for newer changes…";
       }).then(function(){
-        return api("GET", "/api/note?id=" + encodeURIComponent(id));
+        return api("GET", noteUrl(id, mine.uid));
       }).then(function(full){
         if (mine !== ed) return;              // closed or switched while loading
         var body = full.body;
-        bodyPut(id, body, full.rev);
+        if (full.moved_from) {
+          // Another writer moved or renamed it since this device last
+          // looked. Follow it: later saves go straight to where it is now,
+          // and any unsaved edit held under the old path moves with it.
+          var all = stashAll();
+          if (all[id]) { all[full.id] = all[id]; all[full.id].id = full.id; delete all[id]; stashSet(all); }
+          forgetNote(id);
+          ed.id = full.id; ed.uid = full.uid || ed.uid;
+          var fresh = {}; for (var k in full) if (k !== "body" && k !== "moved_from") fresh[k] = full[k];
+          fresh.preview = body.slice(0, 500); fresh.truncated = body.length > 500;
+          fresh.lines = body.split("\n").filter(function(l){ return l.trim(); }).length;
+          ed.note = fresh; NOTES.push(fresh);
+          el.edPath.textContent = full.id + (full.date ? "  ·  edited " + full.date : "");
+        }
+        bodyPut(ed.id, body, full.rev);
         if (!shown || ed.loading) { loaded(body, false); return; }
         if (el.edSaved.textContent === "Checking for newer changes…") el.edSaved.textContent = "";
         if (body === ed.base) return;         // the device copy was current
@@ -3157,7 +3194,7 @@ body.selecting .pin{display:none}
   // When a save can't be merged — an out-of-date app with no base, or two
   // people editing the same line — the server keeps it as a separate note
   // marked conflict_of, and leaves the original alone. Nothing is refused
-  // and nothing is overwritten (Chris, 2026-12-07). Opening the copy shows
+  // and nothing is overwritten (the owner, 2026-12-07). Opening the copy shows
   // what differs and lets the person keep either version.
   function onlyIn(a, b){
     var have = {};
@@ -3172,6 +3209,7 @@ body.selecting .pin{display:none}
   function drawConflict(){
     var box = el.edBanner;
     box.textContent = ""; box.hidden = true;
+    if (ed && ed.note && ed.note.orphan_of) { drawOrphan(box); return; }
     if (!ed || !ed.note || !ed.note.conflict_of) return;
     var origId = ed.note.conflict_of, orig = null;
     for (var i = 0; i < NOTES.length; i++) if (NOTES[i].id === origId) orig = NOTES[i];
@@ -3229,6 +3267,36 @@ body.selecting .pin{display:none}
     });
   }
 
+  // A save whose note could not be found anywhere -- deleted, or moved and
+  // changed past recognising -- is kept as a note of its own, marked, so it
+  // is never a silent second card (2026-12-09). Keeping it clears the mark.
+  function drawOrphan(box){
+    var was = ed.note.orphan_of.replace(/^.*\//, "").replace(/\.md$/, "");
+    box.hidden = false;
+    box.appendChild(node("b", null, "Recovered copy"));
+    box.appendChild(node("p", null, "These changes were made to “" + was + "”, which had been moved or deleted before they reached the box, so they were kept here as a note of their own. If the note still exists, copy what you need into it."));
+    var row = node("div", "cf-actions"); box.appendChild(row);
+    function btn(label, fn){ var b = node("button", "cf-btn", label); b.type = "button"; b.addEventListener("click", fn); row.appendChild(b); return b; }
+    btn("Keep as its own note", function(){
+      var id = ed.id;
+      api("PUT", "/api/notes", {id: id, uid: ed.uid, unmark: true}).then(function(saved){
+        ed.note = saved;
+        for (var i = 0; i < NOTES.length; i++) if (NOTES[i].id === id) NOTES[i] = saved;
+        box.textContent = ""; box.hidden = true; render();
+        toast("Kept as a note", null);
+      }).catch(function(e){ fail("Couldn't keep it", e); });
+    });
+    btn("Discard this copy", function(){
+      var copyId = ed.id;
+      api("POST", "/api/notes/trash", {id: copyId}).then(function(){
+        unkeep(copyId);
+        NOTES = NOTES.filter(function(n){ return n.id !== copyId; });
+        close(); refresh().catch(function(){});
+        toast("Copy moved to Trash", null);
+      }).catch(function(e){ fail("Couldn't discard this copy", e); });
+    });
+  }
+
   // ---- the copy of each note on this device ----
   // Offline-first: this device keeps a copy of EVERY note on the wall, so an
   // open never depends on the box being reachable. Short notes come whole in
@@ -3246,6 +3314,17 @@ body.selecting .pin{display:none}
         t.oncomplete = function(){ res(); };
         t.onerror = function(){ res(); };
       });
+    }).catch(function(){});
+  }
+  // A note this device knew under a path it no longer has: drop the card
+  // and the device copy kept under that path.
+  function forgetNote(id){
+    if (!id) return;
+    NOTES = NOTES.filter(function(n){ return n.id !== id; });
+    delete REVS[id];
+    db().then(function(dbh){
+      var t = dbh.transaction("snap", "readwrite");
+      t.objectStore("snap").delete("body:" + id);
     }).catch(function(){});
   }
   function bodyGet(id){

@@ -373,7 +373,9 @@ def resolve(space: Path, pl: Plan, people: users.People,
             # The copy deliberately carries NO keep_id — the original still
             # holds that identity — but says where it came from.
             text = render(n, pl.importer, people, False)
-            text = text.replace(f"keep_id: {n.keep_id}\n", f"keep_copy_of: {n.keep_id}\n", 1)
+            # It is a note of its own, so it gets an id of its own.
+            text = text.replace(f"keep_id: {n.keep_id}\n",
+                                f"keep_copy_of: {n.keep_id}\n{store.NOTE_ID_KEY}: {store.new_uid()}\n", 1)
             if n.title:
                 text = text.replace(f"\n# {n.title}\n", f"\n# {n.title} (from Keep)\n", 1)
             paths.resolve(space, rel).write_text(text, encoding="utf-8")
