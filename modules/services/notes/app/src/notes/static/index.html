@@ -1578,6 +1578,7 @@ body.selecting .pin{display:none}
 
   function swipeable(cardEl, n){
     var wrap = node("div", "swipe");
+    wrap.dataset.id = n.id;
     var bg = node("div", "swipe-bg");
     wrap.appendChild(bg);
     wrap.appendChild(cardEl);
@@ -1826,7 +1827,11 @@ body.selecting .pin{display:none}
       if (dist < best) { best = dist; target = i; }
     }
     if (me < 0) target = undefined;        // the wall changed under us; drop nowhere
+    // The columns are dealt round-robin, so DOM order runs DOWN each column
+    // while the pinned order runs ACROSS the rows: remember the slot by the
+    // note sitting in it, never by its DOM index.
     DRAG.target = target;
+    DRAG.targetId = target === undefined ? undefined : wraps[target].dataset.id;
     wraps.forEach(function(w, i){ w.classList.toggle("ghost", i === target && i !== me); });
   }
 
@@ -1858,7 +1863,7 @@ body.selecting .pin{display:none}
       if (selMode) toggleSel(d.note.id); else enterSel(d.note.id);
       return;
     }
-    if (drop === false || d.target === undefined) return redraw();
+    if (drop === false || d.targetId === undefined) return redraw();
 
     var pins = NOTES.filter(pinnedForMe).sort(function(a, b){
       var ao = orderForMe(a), bo = orderForMe(b);
@@ -1866,8 +1871,9 @@ body.selecting .pin{display:none}
       return a.date < b.date ? 1 : a.date > b.date ? -1 : 0;
     });
     var from = pins.findIndex(function(x){ return x.id === d.note.id; });
-    if (from < 0 || d.target === from) return redraw();
-    pins.splice(d.target, 0, pins.splice(from, 1)[0]);
+    var to = pins.findIndex(function(x){ return x.id === d.targetId; });
+    if (from < 0 || to < 0 || to === from) return redraw();
+    pins.splice(to, 0, pins.splice(from, 1)[0]);
 
     var writes = [];
     pins.forEach(function(x, i){
