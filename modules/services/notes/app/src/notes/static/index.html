@@ -329,7 +329,12 @@ main{max-width:1280px; margin:0 auto; padding:18px 14px 96px}
   box-shadow:0 10px 26px #00000038, 0 0 0 2px var(--brass);
   transform:scale(1.03); opacity:.97; position:relative; z-index:5;
 }
-.swipe.lifting{touch-action:none}
+/* A lifted note must be drawn OVER its neighbours: .swipe clips (for the
+   swipe track) and every later card paints on top of an earlier one, so
+   without this the held card vanished the moment it left its own slot. */
+.swipe.lifting{touch-action:none; overflow:visible; z-index:15}
+.card.lifted{transition:box-shadow .14s ease}
+@media (pointer:coarse){.swipe{-webkit-user-select:none; user-select:none; -webkit-touch-callout:none}}
 .swipe.ghost .card{opacity:.28}
 
 /* selection mode — long press to enter, then tap to add, like Keep */
@@ -1547,7 +1552,7 @@ body.selecting .pin{display:none}
   // bindings rather than invented ones. The two directions are deliberately
   // NOT symmetric: archive acts the moment you let go, delete does not act
   // until you tap the track. Both leave an undo toast.
-  var PRESS_MS = 500, DECIDE_PX = 12;
+  var PRESS_MS = 500, DECIDE_PX = 12, HOLD_SLOP_PX = 8;
   // The left fifth of the screen is the drawer's, full stop. A 22px edge strip
   // was too fine a target one-handed: aiming for it and missing swiped the
   // note underneath instead, which is the opposite of what you wanted.
@@ -1582,6 +1587,7 @@ body.selecting .pin{display:none}
 
     var x0 = 0, y0 = 0, decided = false, dragging = false, lp = null, dx = 0;
     var pressX = 0, pressY = 0, armed = false, ignore = true, latched = false;
+    var touchId = null;                   // the finger that started this press
     var swallow = 0;                      // the tap that cancels must not also open the note
     var lastT = 0;                        // for the speed clamp
     function reset(){
@@ -1643,7 +1649,7 @@ body.selecting .pin{display:none}
 
     wrap.addEventListener("touchstart", function(ev){
       ignore = true;                      // until this proves to be a card gesture
-      if (ev.touches.length !== 1) return;
+      if (ev.touches.length !== 1 || DRAG) return;   // a lifted note owns the screen
       // A touch that starts in the drawer zone belongs to the drawer, and while
       // the drawer is open every touch belongs to closing it. Bailing out here
       // is not enough on its own — see releaseCard(), which is what stops a
@@ -1659,14 +1665,16 @@ body.selecting .pin{display:none}
       decided = false; dragging = false; dx = 0;
       lastT = ev.timeStamp || Date.now();
       cardEl.style.transition = "";
-      pressX = x0; pressY = y0;
+      pressX = x0; pressY = y0; touchId = ev.touches[0].identifier;
       lp = setTimeout(function(){
         lp = null;
         if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) {} }
         // Keep's model: the hold LIFTS the note. Move from here and you are
         // dragging it; let go without moving and you are selecting it. Only
         // pinned notes can be dragged, so everything else selects at once.
-        if (pinnedForMe(n) && view === "wall" && !selMode) { lift(wrap, cardEl, n); }
+        // The lift happens where the finger IS now, not where it went down, so
+        // the card stays under it instead of jumping.
+        if (pinnedForMe(n) && view === "wall" && !selMode) { lift(wrap, cardEl, n, touchId, pressX, pressY); }
         else if (selMode) toggleSel(n.id);
         else enterSel(n.id);
       }, PRESS_MS);
@@ -1675,6 +1683,11 @@ body.selecting .pin{display:none}
     wrap.addEventListener("touchmove", function(ev){
       if (ignore || DRAG) return;         // not ours / a lifted note is being reordered
       var t = ev.touches[0], ax = t.clientX - x0, ay = t.clientY - y0;
+      pressX = t.clientX; pressY = t.clientY;
+      // A hold only lifts a finger that stayed put. Past a few pixels the
+      // browser may already be scrolling, and from then on it will not let
+      // the drag stop the page moving under it.
+      if (lp && Math.abs(ax) + Math.abs(ay) > HOLD_SLOP_PX) cancelPress();
       if (!decided) {
         if (Math.abs(ax) > DECIDE_PX && Math.abs(ax) > Math.abs(ay)) {
           decided = true; dragging = true; cancelPress();
@@ -1759,12 +1772,29 @@ body.selecting .pin{display:none}
   // vanish: the pinned set is small, so a drop RENUMBERS it 10, 20, 30… and
   // writes only the ones whose number actually changed — no fractional
   // indexing, no drift, nothing to rebalance later.
+  //
+  // Once a note is lifted it is THE note until that finger leaves the glass
+  // (2026-12-12). Three things used to make it drop or stick on a phone:
+  //  - it was drawn relative to the screen corner, not to where the finger
+  //    lifted it, and eased toward the finger with the card's transition, so a
+  //    quick finger left it behind;
+  //  - it only knew where it was going while the finger sat INSIDE another
+  //    card, so a gap, the gutter or a fast flick snapped the target back;
+  //  - any redraw of the wall mid-drag (a refresh landing, the previous drop's
+  //    writes finishing) replaced the card the finger was on, and the browser
+  //    stops telling the page about a touch whose element is gone — the drag
+  //    then never ended and the page would not scroll.
+  // Now the card is pinned under the finger, the target is always the nearest
+  // pinned slot, redraws wait for the drop, and only the lifting finger's own
+  // release (or the browser cancelling it) ends the drag.
   var DRAG = null;
 
-  function lift(wrap, cardEl, n){
-    DRAG = {wrap: wrap, card: cardEl, note: n, moved: false, x0: 0, y0: 0};
+  function lift(wrap, cardEl, n, id, fx, fy){
+    DRAG = {wrap: wrap, card: cardEl, note: n, moved: false, id: id,
+            x0: fx, y0: fy, cx: fx, cy: fy, frame: 0, redraw: false};
     wrap.classList.add("lifting");
     cardEl.classList.add("lifted");
+    cardEl.style.transition = "none";      // follow the finger, never ease after it
   }
 
   function pinnedWraps(){
@@ -1772,34 +1802,63 @@ body.selecting .pin{display:none}
     return sec ? [].slice.call(sec.querySelectorAll(".swipe")) : [];
   }
 
-  function dragMove(cx, cy){
+  function ourTouch(list){
+    if (!DRAG) return null;
+    for (var i = 0; i < list.length; i++) if (list[i].identifier === DRAG.id) return list[i];
+    return null;
+  }
+
+  // Draw at most once a frame, from the latest finger position.
+  function dragDraw(){
     if (!DRAG) return;
-    DRAG.moved = true;
+    DRAG.frame = 0;
+    var cx = DRAG.cx, cy = DRAG.cy;
     DRAG.card.style.transform = "translate(" + (cx - DRAG.x0) + "px," + (cy - DRAG.y0) + "px) scale(1.03)";
-    // Where would it land? The first sibling whose centre we are past.
-    var wraps = pinnedWraps(), me = wraps.indexOf(DRAG.wrap), target = me;
+    // Where would it land? The slot whose centre is nearest the finger —
+    // there is always one, so the gaps between cards are not dead zones.
+    // Layout does not move during a drag (only this card is transformed and
+    // it is skipped), so these rects are the cards' real resting places.
+    var wraps = pinnedWraps(), me = wraps.indexOf(DRAG.wrap), target = me, best = Infinity;
     for (var i = 0; i < wraps.length; i++) {
-      if (wraps[i] === DRAG.wrap) continue;
       var r = wraps[i].getBoundingClientRect();
-      if (cy > r.top && cy < r.bottom && cx > r.left && cx < r.right) { target = i; break; }
+      var ddx = cx - (r.left + r.right) / 2, ddy = cy - (r.top + r.bottom) / 2;
+      var dist = ddx * ddx + ddy * ddy;
+      if (dist < best) { best = dist; target = i; }
     }
+    if (me < 0) target = undefined;        // the wall changed under us; drop nowhere
     DRAG.target = target;
     wraps.forEach(function(w, i){ w.classList.toggle("ghost", i === target && i !== me); });
   }
 
-  function dragEnd(){
+  function dragMove(cx, cy){
     if (!DRAG) return;
+    if (!DRAG.moved && Math.abs(cx - DRAG.x0) + Math.abs(cy - DRAG.y0) < 3) return;  // jitter is not a move
+    DRAG.moved = true;
+    DRAG.cx = cx; DRAG.cy = cy;
+    if (!DRAG.frame) DRAG.frame = requestAnimationFrame(dragDraw);
+  }
+
+  // drop=false puts the note back where it was (the browser took the touch
+  // away, so where the finger meant to leave it is unknown).
+  function dragEnd(drop){
+    if (!DRAG) return;
+    // The last move may still be waiting for its frame; settle the target
+    // from it first, so the drop lands where the finger actually let go.
+    if (DRAG.frame) { cancelAnimationFrame(DRAG.frame); dragDraw(); }
     var d = DRAG; DRAG = null;
     d.wrap.classList.remove("lifting");
     d.card.classList.remove("lifted");
     d.card.style.transform = "";
+    d.card.style.transition = "";
     pinnedWraps().forEach(function(w){ w.classList.remove("ghost"); });
+    var redraw = function(){ if (d.redraw) render(); };
 
     if (!d.moved) {                       // held and released: that is a select
+      if (drop === false) return redraw();
       if (selMode) toggleSel(d.note.id); else enterSel(d.note.id);
       return;
     }
-    if (d.target === undefined) return;
+    if (drop === false || d.target === undefined) return redraw();
 
     var pins = NOTES.filter(pinnedForMe).sort(function(a, b){
       var ao = orderForMe(a), bo = orderForMe(b);
@@ -1807,7 +1866,7 @@ body.selecting .pin{display:none}
       return a.date < b.date ? 1 : a.date > b.date ? -1 : 0;
     });
     var from = pins.findIndex(function(x){ return x.id === d.note.id; });
-    if (from < 0 || d.target === from) return;
+    if (from < 0 || d.target === from) return redraw();
     pins.splice(d.target, 0, pins.splice(from, 1)[0]);
 
     var writes = [];
@@ -1825,13 +1884,29 @@ body.selecting .pin{display:none}
     }, Promise.resolve()).then(refresh).catch(function(e){ fail("Couldn't reorder", e); refresh(); });
   }
 
+  // These sit on the document and follow the lifting finger by its id, so
+  // the card keeps moving wherever that finger goes — off the card, between
+  // cards, across the toolbar — and a second finger touching down or lifting
+  // changes nothing.
   document.addEventListener("touchmove", function(ev){
     if (!DRAG) return;
-    ev.preventDefault();
-    dragMove(ev.touches[0].clientX, ev.touches[0].clientY);
+    if (ev.cancelable) ev.preventDefault();  // the page holds still under a drag
+    var t = ourTouch(ev.touches);
+    if (t) dragMove(t.clientX, t.clientY);
   }, {passive: false});
-  document.addEventListener("touchend", function(){ if (DRAG) dragEnd(); }, {passive: true});
-  document.addEventListener("touchcancel", function(){ if (DRAG) dragEnd(); }, {passive: true});
+  document.addEventListener("touchend", function(ev){
+    if (DRAG && ourTouch(ev.changedTouches)) dragEnd(true);
+  }, {passive: true});
+  document.addEventListener("touchcancel", function(ev){
+    if (DRAG && ourTouch(ev.changedTouches)) dragEnd(false);
+  }, {passive: true});
+  // A long press is also the browser's cue for its own menu or text
+  // selection, and either one cancels the touch out from under the drag.
+  if ("ontouchstart" in window) {
+    el.wall.addEventListener("contextmenu", function(ev){
+      if (ev.target.closest && ev.target.closest(".swipe")) ev.preventDefault();
+    });
+  }
 
   // ---- one gesture owns the drawer: open it, and swipe it away ----
   // Opening from a 22px edge strip meant aiming, and missing it swiped the
@@ -1985,6 +2060,9 @@ body.selecting .pin{display:none}
 
   var UNSAVED = {};
   function render(){
+    // Never redraw out from under a lifted note: the finger's touch is tied
+    // to that element, and replacing it orphans the drag. The drop redraws.
+    if (DRAG) { DRAG.redraw = true; return; }
     LATCHED = null; SWIPING = null;       // the nodes these point at are about to go
     UNSAVED = stashAll();                 // read once per draw, not once per card
     var shown = pendingCards().concat(NOTES).filter(matches);
@@ -4260,7 +4338,7 @@ body.selecting .pin{display:none}
       if (el.netTip && !el.netTip.hidden) showNetTip();
       // A note being edited is never yanked away: the update waits for it
       // to close (close() checks again).
-      if (!UPDATE.ready || ed) return;
+      if (!UPDATE.ready || ed || DRAG) return;   // nor a note held under a finger
       return flushStash().then(function(){ if (!ed) location.reload(); });
     }).catch(function(){});
   }
