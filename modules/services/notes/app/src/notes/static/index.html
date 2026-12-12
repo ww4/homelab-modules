@@ -1996,6 +1996,9 @@ body.selecting .pin{display:none}
     }, {passive: true});
     document.addEventListener("touchmove", function(ev){
       if (!pulling) return;
+      // A held note being dragged down is not a pull: it used to spin this up
+      // and sync on the drop.
+      if (DRAG) { pulling = false; el.ptr.hidden = true; return; }
       dist = ev.touches[0].clientY - y0;
       if (dist <= 0) { el.ptr.hidden = true; return; }
       if (window.scrollY > 0) { pulling = false; el.ptr.hidden = true; return; }
