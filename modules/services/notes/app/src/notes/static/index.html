@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
@@ -128,6 +128,18 @@ main{max-width:1280px; margin:0 auto; padding:18px 14px 96px}
 .wall{display:flex; align-items:flex-start; gap:14px}
 .col{flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:14px}
 .section{margin-bottom:26px}
+/* Pinch zoom is the app's, not the browser's (2026-12-12). The browser's
+   zoomed the whole page, toolbar and all, left it panned sideways and
+   fought every other touch gesture. pan-x pan-y lets a finger scroll but
+   never pinch, on iOS too (which ignores user-scalable=no). */
+html{touch-action:pan-x pan-y}
+.zoompill{
+  position:fixed; top:74px; left:50%; transform:translateX(-50%); z-index:60;
+  padding:7px 13px; border-radius:999px; background:var(--ink); color:var(--ground);
+  font:600 13px/1 Archivo,system-ui,sans-serif; letter-spacing:.02em;
+  font-variant-numeric:tabular-nums; pointer-events:none; transition:opacity .2s ease;
+}
+.zoompill[hidden]{display:block; opacity:0}
 
 .card{
   break-inside:avoid; -webkit-column-break-inside:avoid;
@@ -555,6 +567,14 @@ body.selecting .pin{display:none}
   outline:none; font:400 13.5px/1.7 "IBM Plex Mono",ui-monospace,monospace; tab-size:2;
 }
 .ed-raw:focus{border-color:var(--accent)}
+/* Pinch in the editor scales the note's TEXT (--ez, set by the pinch code),
+   so lines rewrap to the screen instead of running off its edge. */
+.ed-top input{font-size:calc(18px * var(--ez, 1))}
+.row .it{font-size:calc(15px * var(--ez, 1))}
+.row.sec .it{font-size:calc(11px * var(--ez, 1))}
+.row .box{margin-top:calc(7px + 11.6px * (var(--ez, 1) - 1))}
+.add{font-size:calc(15px * var(--ez, 1))}
+.ed-raw{font-size:calc(13.5px * var(--ez, 1))}
 /* conflicting copy: what differs, and the choice */
 .ed-banner{margin:0 18px 10px; padding:10px 12px; border-radius:8px; background:var(--brass-wash);
   border:1px solid var(--brass); color:var(--ink); font:400 13px/1.5 "IBM Plex Sans",system-ui,sans-serif}
@@ -859,6 +879,7 @@ body.selecting .pin{display:none}
 <main>
   <div id="wall"></div>
 </main>
+<div class="zoompill" id="zoomPill" hidden aria-live="polite"></div>
 
 
 <button class="fab" id="newBtn">
@@ -1669,6 +1690,7 @@ body.selecting .pin{display:none}
       pressX = x0; pressY = y0; touchId = ev.touches[0].identifier;
       lp = setTimeout(function(){
         lp = null;
+        if (PINCH) return;                // a second finger made this a pinch
         if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) {} }
         // Keep's model: the hold LIFTS the note. Move from here and you are
         // dragging it; let go without moving and you are selecting it. Only
@@ -1682,6 +1704,7 @@ body.selecting .pin{display:none}
     }, {passive: true});
 
     wrap.addEventListener("touchmove", function(ev){
+      if (PINCH) { cancelPress(); if (dragging) reset(); ignore = true; return; }  // two fingers: a pinch owns it
       if (ignore || DRAG) return;         // not ours / a lifted note is being reordered
       var t = ev.touches[0], ax = t.clientX - x0, ay = t.clientY - y0;
       pressX = t.clientX; pressY = t.clientY;
@@ -1701,6 +1724,7 @@ body.selecting .pin{display:none}
       }
       if (!dragging) return;
       ev.preventDefault();
+      ax = ax / ZOOM.wall;                // screen px -> the zoomed wall's px
       var limit = wrap.offsetWidth * LATCH;
       // Follow the thumb up to the latch, then hold. Past it the card stops
       // dead however far you keep going — it can never be flung off-screen.
@@ -1814,7 +1838,8 @@ body.selecting .pin{display:none}
     if (!DRAG) return;
     DRAG.frame = 0;
     var cx = DRAG.cx, cy = DRAG.cy;
-    DRAG.card.style.transform = "translate(" + (cx - DRAG.x0) + "px," + (cy - DRAG.y0) + "px) scale(1.03)";
+    var z = ZOOM.wall;                     // the card moves in the zoomed wall's px
+    DRAG.card.style.transform = "translate(" + (cx - DRAG.x0) / z + "px," + (cy - DRAG.y0) / z + "px) scale(1.03)";
     // Where would it land? The slot whose centre is nearest the finger —
     // there is always one, so the gaps between cards are not dead zones.
     // Layout does not move during a drag (only this card is transformed and
@@ -1913,6 +1938,126 @@ body.selecting .pin{display:none}
       if (ev.target.closest && ev.target.closest(".swipe")) ev.preventDefault();
     });
   }
+
+  // ---- pinch: the app's own zoom ----
+  // Two fingers on the wall scale the cards (and re-deal the columns to fit);
+  // two fingers in an open note scale its text. Each is remembered on this
+  // device. While the fingers move it is a cheap preview (a transform about
+  // the point between them); on release it is laid out for real and the card
+  // or line that was under the fingers is put back under them.
+  var ZOOM = {wall: 1, ed: 1};
+  var ZLIM = {wall: [0.6, 1.8], ed: [0.8, 2.2]};
+  var PINCH = null;
+  function clampZ(s, z){ return Math.min(ZLIM[s][1], Math.max(ZLIM[s][0], z)); }
+  try {
+    var zs = JSON.parse(localStorage.getItem("notes.zoom") || "{}");
+    ["wall", "ed"].forEach(function(s){ if (typeof zs[s] === "number" && isFinite(zs[s])) ZOOM[s] = clampZ(s, zs[s]); });
+  } catch (e) {}
+  function applyZoom(){
+    el.wall.style.zoom = ZOOM.wall === 1 ? "" : String(ZOOM.wall);
+    document.documentElement.style.setProperty("--ez", String(ZOOM.ed));
+  }
+  applyZoom();
+
+  (function(){
+    if (!("ontouchstart" in window)) return;
+    var pillT = null;
+    var pill = document.getElementById("zoomPill");
+    function showPill(z){
+      clearTimeout(pillT);
+      pill.textContent = Math.round(z * 100) + "%";
+      pill.hidden = false;
+    }
+    function hidePill(){ clearTimeout(pillT); pillT = setTimeout(function(){ pill.hidden = true; }, 700); }
+    function gap(a, b){ return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); }
+    function surface(){
+      if (ed) return el.scrim.hidden ? null : "ed";
+      if (!el.scrim.hidden || usersOpen() || signinOpen() || el.drawer.classList.contains("open")) return null;
+      return "wall";
+    }
+    // What sits under the fingers, as something we can find again after the
+    // re-layout, and how far down it the fingers were.
+    function anchorAt(s, x, y){
+      var hit = document.elementFromPoint(x, y);
+      var t = hit && hit.closest ? hit.closest(s === "wall" ? ".swipe" : ".row") : null;
+      if (!t) return null;
+      var r = t.getBoundingClientRect();
+      return {el: t, id: t.dataset.id, f: r.height ? (y - r.top) / r.height : 0};
+    }
+    function restore(p){
+      var a = p.anchor, t = null;
+      if (a && p.s === "wall" && a.id) {
+        var all = el.wall.querySelectorAll(".swipe");
+        for (var i = 0; i < all.length; i++) if (all[i].dataset.id === a.id) { t = all[i]; break; }
+      } else if (a && p.s === "ed" && a.el.isConnected) t = a.el;
+      var off = 0;
+      if (t) {
+        var r = t.getBoundingClientRect();
+        off = r.top + a.f * r.height - p.my;
+      } else if (p.s === "wall") {
+        // Nothing under the fingers (a gap): keep the same spot of content.
+        off = el.wall.getBoundingClientRect().top + p.cy * p.z - p.my;
+      }
+      if (p.s === "wall") window.scrollBy(0, off); else el.edScroll.scrollTop += off;
+    }
+
+    document.addEventListener("touchstart", function(ev){
+      if (ev.touches.length !== 2 || PINCH || DRAG || LD) return;
+      var s = surface(); if (!s) return;
+      var a = ev.touches[0], b = ev.touches[1], d0 = gap(a, b);
+      if (d0 < 8) return;
+      releaseCard();                      // a swipe the first finger began is abandoned
+      var mx = (a.clientX + b.clientX) / 2, my = (a.clientY + b.clientY) / 2;
+      var box = s === "wall" ? el.wall : el.edScroll, r = box.getBoundingClientRect();
+      var z0 = ZOOM[s];
+      PINCH = {s: s, d0: d0, z0: z0, z: z0, mx: mx, my: my, box: box,
+               anchor: anchorAt(s, mx, my),
+               cy: (my - r.top) / z0};             // wall content y, in its own px
+      // The preview scales about the point between the fingers. The wall is
+      // itself zoomed, so its origin is in its own pixels.
+      var ox = s === "wall" ? (mx - r.left) / z0 : (mx - r.left);
+      var oy = s === "wall" ? (my - r.top) / z0 : (my - r.top);
+      box.style.transformOrigin = ox + "px " + oy + "px";
+      box.style.willChange = "transform";
+      showPill(z0);
+    }, {capture: true, passive: true});
+
+    document.addEventListener("touchmove", function(ev){
+      if (!PINCH) {
+        // No pinch of ours (a dialog is up, say): still never the browser's.
+        if (ev.touches.length > 1 && ev.cancelable) ev.preventDefault();
+        return;
+      }
+      if (ev.cancelable) ev.preventDefault();
+      if (ev.touches.length < 2) return;
+      var z = clampZ(PINCH.s, PINCH.z0 * gap(ev.touches[0], ev.touches[1]) / PINCH.d0);
+      if (Math.abs(z - 1) < 0.04) z = 1;  // 100% is a detent: easy to get back to
+      PINCH.z = z;
+      PINCH.box.style.transform = "scale(" + (z / PINCH.z0) + ")";
+      showPill(z);
+    }, {capture: true, passive: false});
+
+    function end(ev){
+      if (!PINCH || ev.touches.length >= 2) return;
+      var p = PINCH; PINCH = null;
+      p.box.style.transform = ""; p.box.style.transformOrigin = ""; p.box.style.willChange = "";
+      hidePill();
+      if (Math.abs(p.z - p.z0) < 0.01) return;
+      ZOOM[p.s] = Math.round(p.z * 100) / 100;
+      p.z = ZOOM[p.s];
+      try { localStorage.setItem("notes.zoom", JSON.stringify(ZOOM)); } catch (e) {}
+      applyZoom();
+      if (p.s === "wall") render();
+      else [].forEach.call(el.edScroll.querySelectorAll(".row .it"), function(t){ if (t._grow) t._grow(); });
+      restore(p);
+    }
+    document.addEventListener("touchend", end, {capture: true, passive: true});
+    document.addEventListener("touchcancel", end, {capture: true, passive: true});
+    // Safari's own pinch events: refuse them outright.
+    ["gesturestart", "gesturechange"].forEach(function(t){
+      document.addEventListener(t, function(ev){ ev.preventDefault(); });
+    });
+  })();
 
   // ---- one gesture owns the drawer: open it, and swipe it away ----
   // Opening from a 22px edge strip meant aiming, and missing it swiped the
@@ -2027,7 +2172,9 @@ body.selecting .pin{display:none}
   })();
 
   function columnCount(){
-    var w = el.wall.clientWidth || window.innerWidth || 1280;
+    // In the wall's own pixels: zoomed out, the same screen holds more of them,
+    // which is what turns one column into two on a phone.
+    var w = (el.wall.getBoundingClientRect().width || window.innerWidth || 1280) / ZOOM.wall;
     if (w < 560) return 1;
     if (w < 860) return 2;
     if (w < 1180) return 3;
