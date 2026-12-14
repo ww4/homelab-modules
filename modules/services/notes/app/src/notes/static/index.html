@@ -474,6 +474,17 @@ body.selecting .pin{display:none}
   text-align:center; padding:56px 20px; color:var(--ink-soft);
   font:400 14px/1.6 "IBM Plex Sans",system-ui,sans-serif;
 }
+/* a search that the Mine/Ours switch is hiding matches from says so */
+.hidden-hits{
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:6px 12px;
+  margin:4px 0 18px; padding:12px 16px; border-radius:var(--r);
+  border:1px dashed var(--line-strong); color:var(--ink-soft);
+  font:400 14px/1.4 "IBM Plex Sans",system-ui,sans-serif; text-align:center;
+}
+.hidden-hits button{
+  border:0; background:none; padding:4px 2px; cursor:pointer; color:var(--accent);
+  font:600 14px/1.4 "IBM Plex Sans",system-ui,sans-serif;
+}
 .empty code{font:400 13px/1 "IBM Plex Mono",monospace; background:var(--surface-2); padding:2px 5px; border-radius:4px}
 
 /* ---------- fab ---------- */
@@ -1237,8 +1248,14 @@ body.selecting .pin{display:none}
   };
   el.q.placeholder = "Search notes";
 
+  // matches() is passed straight to Array.filter, which hands it the INDEX
+  // as a second argument; so the scope-free test is its own function, never
+  // a flag on this one.
   function matches(n){
     if (!inScope(n, who)) return false;
+    return matchesAnyScope(n);
+  }
+  function matchesAnyScope(n){
     if (onlyQueued) return !!n.pending;
     if (view === "trash") return true;        // the trash view IS its own list
     if (archivedForMe(n) !== showArchive()) return false;
@@ -2249,9 +2266,18 @@ body.selecting .pin{display:none}
     var keepY = wallKey === LAST_WALL ? window.scrollY : 0;
     LAST_WALL = wallKey;
 
+    // A search runs over the whole space, but the Mine/Ours switch then hides
+    // what is not in it. Without saying so, searching for a word in someone
+    // else's note came back EMPTY (2026-12-14). Count what is hidden.
+    var hidden = q && who !== "all" && view !== "trash" && !onlyQueued
+      ? pendingCards().concat(NOTES).filter(function(n){ return !inScope(n, who) && matchesAnyScope(n); })
+      : [];
+
     if (io) { io.disconnect(); io = null; }
     el.wall.textContent = "";
-    if (!shown.length) {
+    if (!shown.length && hidden.length) {
+      el.wall.appendChild(hiddenHits(hidden, true));
+    } else if (!shown.length) {
       var em = node("div", "empty");
       em.appendChild(node("div", null,
         LOADING ? "Loading…"
@@ -2268,6 +2294,7 @@ body.selecting .pin{display:none}
           : q ? shown.length + " matching"
           : pinned.length ? "Everything else" : "All notes", slice, false));
       if (more > 0) el.wall.appendChild(sentinel(more));
+      if (hidden.length) el.wall.appendChild(hiddenHits(hidden, false));
     }
     if (Math.round(window.scrollY) !== Math.round(keepY)) window.scrollTo(0, keepY);
     drawSel();
@@ -2276,6 +2303,34 @@ body.selecting .pin{display:none}
       : shown.length + " / " + NOTES.length;
     chips();
     drawWho();
+  }
+
+  // "2 more matches in Ana's notes · Show all". Named by author when they are
+  // one person's; otherwise just counted.
+  function hiddenHits(list, none){
+    var box = node("div", "hidden-hits");
+    var who1 = {};
+    list.forEach(function(n){ who1[n.author || ""] = true; });
+    var authors = Object.keys(who1);
+    var where = authors.length === 1 && authors[0]
+      ? nameOf(authors[0]) + "\u2019s notes"
+      : "notes outside " + (who === "shared" ? "Ours" : "Mine");
+    var count = list.length + (none ? "" : " more") + (list.length === 1 ? " match" : " matches");
+    box.appendChild(node("span", null, none
+      ? "Nothing in " + (who === "shared" ? "Ours" : "Mine") + ", but " + count + " in " + where + "."
+      : count + " in " + where + "."));
+    var b = node("button", null, "Show all");
+    b.addEventListener("click", function(){
+      who = "all";
+      // same as picking All by hand: a by: token would re-decide the scope
+      var rest = (q || "").split(/\s+/).filter(function(x){
+        return x && x.toLowerCase().indexOf("by:") !== 0;
+      }).join(" ");
+      if (rest !== q) { q = rest; el.q.value = q ? q + " " : ""; }
+      refresh().catch(function(e){ fail("Couldn't switch", e); });
+    });
+    box.appendChild(b);
+    return box;
   }
 
   // Grows the wall when it scrolls into view; also a real button, so the page
