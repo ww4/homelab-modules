@@ -197,3 +197,10 @@ def test_canada_counts_as_far():
     assert v.label == "keep" and "cross-border" in v.reason
     l2 = Lot(site="hibid", lot_id="2", title="5 Foot Bush Hog", url="https://x", state="ON", current_bid=30)
     assert classify(l2, RULES).label == "skip"
+
+
+def test_haul_more_brands():
+    from auction_watch import haul
+    assert haul.tonnes("Excavators", "2021 Link-Belt 350X 4EX Hydraulic Excavator") == 35
+    assert haul.tonnes("Excavators", "2001 Volvo EW170 Excavator") == 17
+    assert haul.tonnes("Excavators", "2022 kubota kx57-5 excavator") < 10

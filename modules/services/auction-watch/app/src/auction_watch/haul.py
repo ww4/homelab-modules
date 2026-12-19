@@ -24,6 +24,10 @@ _EXCAVATOR = [
     # Doosan DX: three digits are tens of kg x100 (PC490 → 49, HX140 → 14).
     (r".", r"\b(?:PC|HX|R|ZX|EX|EC|CX|SK|DX|ECR)\s?-?(\d{3})", lambda m: float(m.group(1)) / 10),
     (r".", r"\b(?:PC|HX|R|ZX|EX|EC|CX|SK|DX|ECR)\s?-?(\d{2})\b", lambda m: float(m.group(1)) / 10),
+    # Link-Belt 130X/210X/350X: first two digits (350X → 35).
+    (r"\blink[- ]?belt\b", r"\b(\d{3})\s?X", lambda m: float(m.group(1)[:2])),
+    # Volvo wheeled EW: tens (EW170 → 17).
+    (r".", r"\bEW\s?-?(\d{3})", lambda m: float(m.group(1)) / 10),
     # Kubota KX/U, Bobcat E, Takeuchi TB, Yanmar ViO: compact by definition.
     (r".", r"\b(?:KX|U|E|TB|ViO|VIO)\s?-?(\d{2,3})", lambda m: min(float(m.group(1)) / 10, 9.9)),
 ]
@@ -41,7 +45,7 @@ _DOZER = [
 def _first(rules, title: str) -> float | None:
     for brand, model, size in rules:
         if re.search(brand, title, re.I):
-            m = re.search(model, title)
+            m = re.search(model, title, re.I)
             if m:
                 return size(m)
     return None
