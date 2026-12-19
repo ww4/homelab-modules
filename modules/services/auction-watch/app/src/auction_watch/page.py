@@ -43,7 +43,7 @@ def render(paths: Paths, title: str = "Auction Watch", keep_closed_days: int = 2
             "site": r["site"], "id": r["lot_id"], "title": r["title"], "make": r["make"], "model": r["model"],
             "year": r["year"], "hours": r["hours"], "city": r["city"], "state": r["state"],
             "dist": r["distance_miles"], "closes": r["closes_at"], "bid": r["current_bid"],
-            "url": r["url"], "t": r["thumb_file"], "f": r["photo_file"], "v": r["verdict"] or "maybe",
+            "url": r["url"], "t": r["thumb_file"], "f": r["photo_file"], "tu": r["thumb_url"], "fu": r["photo_url"], "v": r["verdict"] or "maybe",
             "r": r["verdict_reason"] or "", "cat": r["category"], "seller": r["seller"],
             "auction": r["auction_name"], "pics": r["picture_count"], "vote": r["vote"] or 0,
             "first": r["first_seen"],

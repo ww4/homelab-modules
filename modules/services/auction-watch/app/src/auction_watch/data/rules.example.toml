@@ -10,7 +10,7 @@
 brands = [
   # Bare words that are also ordinary English ("Case", "White", "Miller")
   # are left out on purpose: "carrying case" must not become Keep.
-  "John Deere", "Deere", "Case IH", "Case Construction", "International Harvester",
+  "John Deere", "Deere", "JD", "Case IH", "J I Case", "J.I. Case", "JI Case", "Case Construction", "International Harvester",
   "New Holland", "Kubota", "AGCO", "Massey Ferguson", "Massey", "Ferguson", "Fendt",
   "Claas", "Kinze", "Great Plains", "Vermeer", "Caterpillar", "Cat",
   "Bobcat", "Challenger", "Gleaner", "Oliver", "Allis Chalmers",
@@ -35,7 +35,62 @@ sellers = []
 # "New SSSCR72 Skid Steer Soil Conditioner"). Serious brands are checked
 # first, so "New Holland" and "New Idea" stay Keep.
 title_prefixes = ["New "]
+# Junk even when a serious brand is named (an import with a Kubota engine).
+always = [
+  "kubota engine", "kubota diesel engine", "kubota motor", "w/ kubota",
+  "with kubota", "briggs & stratton", "briggs and stratton",
+]
 keywords = [
   "unused", "new/unused", "free shipping", "new unused", "never used", "brand new",
   "mini excavator", "stand behind", "stand-behind", "test kit",
+]
+
+[value]
+# Distance is measured from [home] zip in config.toml.
+# Beyond near_miles, only high-value lots are worth a trip:
+# a bid of high_bid or more, or a machine from recent_year or newer.
+near_miles = 300
+high_bid = 10000
+recent_year = 2010
+# Nearby, a good-brand implement is Keep once it's recent or bid this high.
+implement_bid = 2500
+# Nearby, something that is neither a machine nor an implement is Skip
+# under this bid (watering cans, metal detectors).
+small_bid = 500
+
+# Self-propelled machines and big iron, matched in the title.
+machines = [
+  "tractor", "combine", "loader", "backhoe", "excavator", "trackhoe", "dozer",
+  "bulldozer", "skid steer", "skid loader", "track loader", "telehandler",
+  "forklift", "windrower", "swather", "forage harvester", "chopper",
+  "motor grader", "grader", "scraper", "dump truck", "truck", "semi",
+  "crane", "self-propelled", "self propelled", "UTV", "Gator",
+]
+# An attachment for a machine is judged as an implement, not the machine.
+attachments = [
+  "bucket", "attachment", "attachments", "fork", "forks", "pallet forks",
+  "ripper", "thumb", "grapple", "auger attachment", "quick attach",
+  "breaker", "hammer", "mulcher head", "teeth", "blade", "grader blade",
+]
+# Pulled or mounted equipment.
+implements = [
+  "planter", "drill", "baler", "disc", "disk", "cultivator", "rake", "tedder",
+  "mower", "haybine", "discbine", "mower conditioner", "rotary cutter",
+  "cutter", "grain cart", "wagon", "auger", "header", "spreader", "ripper",
+  "chisel", "plow", "harrow", "sprayer", "merger", "grinder", "mixer",
+  "bale processor", "bale spear", "trailer", "box blade", "blade", "tiller",
+  "post driver", "post hole", "loader bucket", "grapple", "log splitter",
+  "generator", "welder", "air compressor", "chute", "squeeze chute",
+  "cultipacker", "packer", "rotary hoe", "roller", "hay wagon", "bale wagon",
+  "row crop", "no-till", "no till", "drill", "vertical tillage", "field cultivator",
+]
+# Consumables and parts: Skip unless the bid is already high.
+low_value = [
+  "mulch", "bark", "fertilizer", "seed", "feed", "filter", "filters", "teeth",
+  "tines", "knives", "knife", "sections", "bolts", "manual", "manuals",
+  "decal", "decals", "toy", "toys", "sign", "hose", "hoses", "seat cover",
+  "waterer", "waterers", "feeder", "gloves", "parts", "fits", "hook plates",
+  "lot of", "box of", "bag of", "bags of", "twine", "hitch ball",
+  "ball mount", "plates", "speccast", "ertl", "die-cast", "diecast", "1/16", "1/64",
+  "1/32", "pedal tractor", "pedal car",
 ]

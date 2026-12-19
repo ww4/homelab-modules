@@ -50,6 +50,22 @@ class Region(BaseModel):
     miles: int | None = None
 
 
+class Home(BaseModel):
+    """Where the buyer is. Every lot gets a distance from here, which the
+    rules use: far away and not high value is Skip."""
+
+    zip: str | None = None
+    # Exact coordinates beat the ZIP's centroid (which can sit 40+ miles
+    # from a rural address). Either is enough.
+    lat: float | None = None
+    lon: float | None = None
+
+    def origin(self) -> str | tuple[float, float] | None:
+        if self.lat is not None and self.lon is not None:
+            return (self.lat, self.lon)
+        return self.zip
+
+
 class Politeness(BaseModel):
     # robots.txt on both phase-1 sites asks for Crawl-delay: 5.
     request_delay_s: float = 5.0
@@ -63,6 +79,7 @@ class Politeness(BaseModel):
 
 class Config(BaseModel):
     title: str = "Auction Watch"
+    home: Home = Field(default_factory=Home)
     region: Region = Field(default_factory=Region)
     politeness: Politeness = Field(default_factory=Politeness)
     hibid: HiBidConfig = Field(default_factory=HiBidConfig)

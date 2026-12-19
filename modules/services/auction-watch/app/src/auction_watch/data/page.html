@@ -62,7 +62,7 @@ footer{color:var(--mute);font-size:12px;padding:8px 14px 24px}
     <option value="72">Closes in 3 days</option><option value="168">Closes in 7 days</option>
   </select>
   <select id="sort">
-    <option value="close">Closing soonest</option><option value="new">Newest first</option>
+    <option value="best">Best first</option><option value="close">Closing soonest</option><option value="new">Newest first</option>
     <option value="dist">Nearest</option><option value="bid">Highest bid</option>
   </select>
   <span id="count"></span>
@@ -86,7 +86,7 @@ const LOTS = DATA.lots;
 const $ = (s) => document.querySelector(s);
 const grid = $('#grid');
 const SITE_NAMES = {hibid: 'HiBid', govdeals: 'GovDeals'};
-const state = {q: '', v: new Set(['keep', 'maybe']), site: '', close: '', sort: 'close'};
+const state = {q: '', v: new Set(['keep', 'maybe']), site: '', close: '', sort: 'best'};
 let shown = [];
 
 function closeTime(l) { return l.closes ? new Date(l.closes).getTime() : Infinity; }
@@ -100,6 +100,10 @@ function left(l) {
   if (h < 48) return Math.round(h) + ' h';
   return Math.round(h / 24) + ' days';
 }
+// Local copies for everything that isn't Skip; a Skip lot shown with
+// "Skip" toggled on falls back to the site's own image.
+function thumb(l) { return l.t ? 'photos/' + l.t : (l.tu || ''); }
+function full(l) { return l.f ? 'photos/' + l.f : (l.fu || thumb(l)); }
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c])); }
 
 // Photos load ahead of the scroll: anything within ~3 screens gets its src.
@@ -115,7 +119,7 @@ function card(l, i) {
   const facts = [l.year, l.make, l.model].filter(Boolean).join(' ');
   d.innerHTML =
     '<div class="ph" data-i="' + i + '">' +
-      (l.t ? '<img alt="" decoding="async" data-src="photos/' + esc(l.t) + '">' : '') +
+      (thumb(l) ? '<img alt="" decoding="async" data-src="' + esc(thumb(l)) + '">' : '') +
       '<span class="chip ' + l.v + '" title="' + esc(l.r) + '">' + l.v + '</span>' +
       '<span class="site">' + esc(SITE_NAMES[l.site] || l.site) + '</span>' +
       (l.pics > 1 ? '<span class="pics">' + l.pics + ' photos</span>' : '') +
@@ -146,7 +150,10 @@ function render() {
     counts[l.v]++;
     if (state.v.has(l.v)) shown.push(l);
   }
+  const RANK = {keep: 0, maybe: 1, skip: 2};
   const by = {
+    // Keep before Maybe; within each, the most money first, then nearest.
+    best: (a, b) => (RANK[a.v] - RANK[b.v]) || ((b.bid ?? 0) - (a.bid ?? 0)) || ((a.dist ?? 1e9) - (b.dist ?? 1e9)),
     close: (a, b) => closeTime(a) - closeTime(b),
     new: (a, b) => (b.first || '').localeCompare(a.first || ''),
     dist: (a, b) => (a.dist ?? 1e9) - (b.dist ?? 1e9),
@@ -196,14 +203,14 @@ grid.addEventListener('click', async (e) => {
 
 // Hovering a card warms its full-size photo so the zoom opens instantly.
 const warmed = new Set();
-function warm(l) { if (l && l.f && !warmed.has(l.f)) { warmed.add(l.f); new Image().src = 'photos/' + l.f; } }
+function warm(l) { const u = l && full(l); if (u && !warmed.has(u)) { warmed.add(u); new Image().src = u; } }
 grid.addEventListener('pointerover', (e) => { const c = e.target.closest('.card'); if (c) warm(shown[c.dataset.i]); });
 
 let lbi = -1;
 function openLb(i) {
   if (i < 0 || i >= shown.length) return;
   lbi = i; const l = shown[i];
-  $('#lbimg').src = 'photos/' + (l.f || l.t);
+  $('#lbimg').src = full(l);
   $('#lbtxt').textContent = l.title + ' — ' + (money(l.bid) || 'no bids') + ' · ' + left(l) + ' · ' + l.v + ': ' + l.r;
   $('#lblink').href = l.url;
   $('#lb').classList.add('open');
