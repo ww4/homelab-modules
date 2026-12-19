@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from . import db, photos
+from . import db, geo, photos
 from .config import Config, Paths
 from .rules import Rules, classify
 from .sources.base import Blocked, Pacer, client
@@ -67,12 +67,18 @@ async def run(cfg: Config, paths: Paths, rules: Rules, proxy: str | None) -> lis
             try:
                 async for lot in src.lots():
                     res.lots_seen += 1
+                    if cfg.home.zip:
+                        lot.distance_miles = geo.miles(cfg.home.zip, lot.zip) or lot.distance_miles
                     if db.upsert_lot(con, lot):
                         res.lots_new += 1
                     v = classify(lot, rules)
                     db.set_verdict(con, lot.site, lot.lot_id, v.label, v.reason, v.source)
                     res.verdicts[v.label] += 1
-                    await _photos_for(con, paths, http, photo_pacer, res, lot)
+                    # Skip is hidden by default: don't spend a night's
+                    # photo budget on it. "Show all" falls back to the
+                    # site's own image for those (see page.py).
+                    if v.label != "skip":
+                        await _photos_for(con, paths, http, photo_pacer, res, lot)
                     if res.lots_seen % 50 == 0:
                         con.commit()
             except Blocked as e:
@@ -94,7 +100,7 @@ async def run(cfg: Config, paths: Paths, rules: Rules, proxy: str | None) -> lis
     return results
 
 
-def reclassify(paths: Paths, rules: Rules) -> dict[str, int]:
+def reclassify(cfg: Config, paths: Paths, rules: Rules) -> dict[str, int]:
     """Re-run the rules over every stored lot (after editing rules.toml), no network."""
     from .models import Lot
 
@@ -102,6 +108,10 @@ def reclassify(paths: Paths, rules: Rules) -> dict[str, int]:
     counts = {"keep": 0, "maybe": 0, "skip": 0}
     for row in con.execute("SELECT * FROM lots").fetchall():
         lot = Lot.model_validate({k: row[k] for k in Lot.model_fields})
+        if cfg.home.zip:
+            lot.distance_miles = geo.miles(cfg.home.zip, lot.zip) or lot.distance_miles
+            con.execute("UPDATE lots SET distance_miles=? WHERE site=? AND lot_id=?",
+                        (lot.distance_miles, lot.site, lot.lot_id))
         v = classify(lot, rules)
         db.set_verdict(con, lot.site, lot.lot_id, v.label, v.reason, v.source)
         counts[v.label] += 1

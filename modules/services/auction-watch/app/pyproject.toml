@@ -22,7 +22,7 @@ auction-watch = "auction_watch.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-auction_watch = ["data/*.toml", "data/*.html"]
+auction_watch = ["data/*.toml", "data/*.html", "data/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

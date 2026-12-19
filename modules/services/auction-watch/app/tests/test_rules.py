@@ -7,8 +7,9 @@ from auction_watch.rules import Rules, classify
 RULES = Rules.load(Path(__file__).parent.parent / "src/auction_watch/data/rules.example.toml")
 
 
-def lot(title, desc=None, seller=None):
-    return Lot(site="hibid", lot_id="1", title=title, description=desc, seller=seller, url="https://x")
+def lot(title, desc=None, seller=None, bid=None, dist=None, year=None):
+    return Lot(site="hibid", lot_id="1", title=title, description=desc, seller=seller, url="https://x",
+               current_bid=bid, distance_miles=dist, year=year)
 
 
 def test_serious_brand_is_keep():
@@ -20,8 +21,8 @@ def test_new_holland_is_not_caught_by_new():
     assert v.label == "keep", v
 
 
-def test_unused_deere_stays_keep():
-    assert classify(lot("Unused John Deere 3 pt hitch"), RULES).label == "keep"
+def test_unused_deere_is_not_junk():
+    assert classify(lot("Unused John Deere 3 pt hitch"), RULES).label == "maybe"
 
 
 def test_junk_brand_beats_everything():
@@ -33,11 +34,12 @@ def test_junk_keyword_skips_unbranded():
 
 
 def test_carrying_case_is_not_case_ih():
-    assert classify(lot("Tool set in carrying case"), RULES).label == "maybe"
+    v = classify(lot("Tool set in carrying case"), RULES)
+    assert v.label == "skip" and "small item" in v.reason
 
 
 def test_brand_only_in_description_is_maybe():
-    v = classify(lot("Hay rake", desc="fits John Deere"), RULES)
+    v = classify(lot("Hydraulic thing", desc="came off a John Deere", bid=0), RULES)
     assert v.label == "maybe" and "description" in v.reason
 
 
@@ -56,5 +58,74 @@ def test_extract():
 
 def test_new_prefix_is_junk_but_new_holland_and_new_idea_are_not():
     assert classify(lot("New SSSCR72 Skid Steer Soil Conditioner"), RULES).label == "skip"
-    assert classify(lot("New Holland 467 haybine"), RULES).label == "keep"
-    assert classify(lot("New Idea 12A manure spreader"), RULES).label == "keep"
+    assert classify(lot("New Holland 467 haybine"), RULES).label != "skip"
+    assert classify(lot("New Idea 12A manure spreader"), RULES).label != "skip"
+
+
+# The dealer's own examples (2026-12-18): high value from anywhere, small
+# and tired things only nearby.
+def test_mulch_in_oregon_is_skip():
+    assert classify(lot("Hemlock Bark/Mulch", bid=7, dist=2100), RULES).label == "skip"
+
+
+def test_worn_bush_hog_nearby_is_maybe_far_is_skip():
+    assert classify(lot("5 Foot Bush Hog", bid=30, dist=200), RULES).label == "maybe"
+    assert classify(lot("5 Foot Bush Hog", bid=30, dist=900), RULES).label == "skip"
+
+
+def test_recent_tractor_far_away_is_keep():
+    v = classify(lot("2015 John Deere 6150R Tractor", year=2015, dist=1500), RULES)
+    assert v.label == "keep" and "high value" in v.reason
+
+
+def test_old_branded_tractor_far_is_maybe_near_is_keep():
+    assert classify(lot("Ferguson 35 Diesel Tractor", bid=400, dist=900), RULES).label == "maybe"
+    assert classify(lot("Ferguson 35 Diesel Tractor", bid=400, dist=200), RULES).label == "keep"
+
+
+def test_high_bid_oddball_anywhere_is_keep():
+    assert classify(lot("Vintage steam engine", bid=25000, dist=1800), RULES).label == "keep"
+
+
+def test_brand_parts_are_skip():
+    assert classify(lot("Caterpillar fuel filter 9L9100", bid=20, dist=100), RULES).label == "skip"
+
+
+def test_small_item_nearby_is_skip():
+    assert classify(lot("WATERERS", bid=8, dist=150), RULES).label == "skip"
+
+
+def test_good_brand_implement_bid_up_is_keep():
+    assert classify(lot("Kinze 3600 16 row planter", bid=30000, dist=200), RULES).label == "keep"
+    assert classify(lot("Kinze 3600 16 row planter", bid=3000, dist=200), RULES).label == "keep"
+    assert classify(lot("Kinze 3600 16 row planter", bid=100, dist=200), RULES).label == "maybe"
+
+
+def test_unknown_distance_counts_as_near():
+    assert classify(lot("Ferguson 35 Diesel Tractor"), RULES).label == "keep"
+
+
+def test_geo():
+    from auction_watch import geo
+    d = geo.miles("10001", "19103")  # New York → Philadelphia, about 80 mi
+    assert d is not None and 50 < d < 110
+    assert geo.miles("10001", "97759") > 2000  # → central Oregon
+    assert geo.miles("10001", None) is None and geo.miles("10001", "xx") is None
+    assert geo.miles("2108", "02108") == 0  # a ZIP that lost its leading zero
+
+
+def test_first_live_data_misses():
+    # '10 JD 1770NT planter: abbreviated brand and year.
+    v = classify(lot("'10 JD 1770NT 24x30, hyd down pressure, high speed", bid=0, dist=210), RULES)
+    assert v.label != "skip", v
+    assert extract.year("'10 JD 1770NT 24x30") == 2010
+    # An excavator bucket is an attachment, not an excavator.
+    v = classify(lot("Backhoe Bucket Attachment", bid=2, dist=253), RULES)
+    assert "machine" not in v.reason
+    # An import mini excavator with a Kubota engine is junk.
+    assert classify(lot("SDEE 22 Mini Excavator (Kubota Diesel Engine)", bid=1, dist=199), RULES).label == "skip"
+    # Toys and twine.
+    assert classify(lot("Speccast International Harvester 450 Farmall", bid=10, dist=235), RULES).label == "skip"
+    assert classify(lot("baler twine,", bid=2, dist=253), RULES).label == "skip"
+    # A real Kubota mini excavator is not junk.
+    assert classify(lot("2019 Kubota KX040-4 mini excavator", year=2019, dist=200), RULES).label == "keep"

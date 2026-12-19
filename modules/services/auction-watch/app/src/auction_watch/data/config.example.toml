@@ -2,9 +2,14 @@
 
 title = "Auction Watch"
 
+[home]
+# Where the buyer is. Every lot gets a distance from here, and the rules
+# use it (rules.toml [value]). Unset: no distance, everything counts as near.
+# zip = "50010"
+
 [region]
-# Centre and radius for every search that doesn't set its own.
-# Leave both unset to search nationwide.
+# Search radius for every search that doesn't set its own. Leave unset to
+# search nationwide (photos are only fetched for lots that aren't Skip).
 # zip = "50010"
 # miles = 250
 

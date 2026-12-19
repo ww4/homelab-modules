@@ -19,11 +19,11 @@ python3Packages.buildPythonApplication {
   nativeCheckInputs = [ python3Packages.pytestCheckHook nodejs ];
   pytestFlags = [ "tests/" ];
 
-  pythonImportsCheck = [ "auction_watch" "auction_watch.cli" "auction_watch.sources.hibid" "auction_watch.sources.govdeals" ];
+  pythonImportsCheck = [ "auction_watch" "auction_watch.cli" "auction_watch.sources.hibid" "auction_watch.sources.govdeals" "auction_watch.geo" ];
 
   postInstall = ''
     pkg="$out/${python3Packages.python.sitePackages}/auction_watch"
-    for f in data/page.html data/config.example.toml data/rules.example.toml; do
+    for f in data/page.html data/config.example.toml data/rules.example.toml data/zip3.json; do
       if [ ! -s "$pkg/$f" ]; then
         echo "auction-watch: $f missing from the wheel" >&2
         exit 1

@@ -9,9 +9,18 @@ _HOURS = re.compile(r"\b(\d{1,3}(?:,\d{3})+|\d{1,6})\s*(?:hrs?|hours|hr)\b", re.
 _HOURS_LABEL = re.compile(r"\bhours?\s*[:\-]?\s*(\d{1,3}(?:,\d{3})+|\d{1,6})\b", re.I)
 
 
+_SHORT_YEAR = re.compile(r"(?:^|\s)['’](\d{2})\b")  # "'10 JD 1770NT"
+
+
 def year(text: str) -> int | None:
     m = _YEAR.search(text)
-    return int(m.group(1)) if m else None
+    if m:
+        return int(m.group(1))
+    m = _SHORT_YEAR.search(text)
+    if m:
+        yy = int(m.group(1))
+        return 2000 + yy if yy <= 40 else 1900 + yy
+    return None
 
 
 def hours(text: str) -> int | None:

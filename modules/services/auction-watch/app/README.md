@@ -25,31 +25,44 @@ touched, none of the robots.txt `Disallow` paths.
 
 | | |
 |---|---|
-| `config.toml` | Title, centre ZIP + radius, HiBid category ids, politeness. Created from `data/config.example.toml`. |
+| `config.toml` | Title, `[home]` ZIP, optional search radius, HiBid category ids, politeness. Created from `data/config.example.toml`. |
 | `rules.toml` | Keep brands/keywords, junk brands/sellers/keywords. Created from `data/rules.example.toml`. |
 | `auction-watch.db` | SQLite: `lots`, `votes` (thumbs), `runs` (the per-night report). |
 | `www/index.html`, `www/photos/` | The page and every photo. nginx serves this directory. |
 
 ## Rules
 
-Case-insensitive whole-word matches:
+Written for a used-equipment dealer: high-value machines from anywhere in
+the country, smaller things only nearby. Every verdict carries a one-line
+reason. In order:
 
-1. junk seller → **Skip**
-2. junk brand in the title → **Skip**
-3. serious brand or keep keyword in the title → **Keep**
-4. junk keyword in title or description → **Skip**
-5. otherwise **Maybe** (with "brand in description only" when that's why)
+1. **Junk, whatever the price**: junk seller, junk brand in the title,
+   `skip.always` phrases ("w/ Kubota engine" imports), then, unless a serious
+   brand is in the title, a junk title opening ("New …") or junk keyword.
+2. **What is it**: a *machine* (`value.machines`: tractor, combine, loader,
+   dozer…), an *implement* (`value.implements`, plus `value.attachments`, so
+   an "excavator bucket" is not an excavator), or *other*. *High value* means
+   a bid of `high_bid` or more, or a machine from `recent_year` on. Parts and
+   consumables (`value.low_value`: mulch, filters, toys…) are Skip unless high.
+3. **Far** (beyond `near_miles` of `[home]` in config.toml): high value is
+   Keep, a serious-brand machine is Maybe ("check the price"), the rest Skip.
+4. **Near**: high value or a serious-brand machine is Keep; a serious-brand
+   implement is Keep once recent or bid past `implement_bid`; other machines and
+   implements are Maybe; anything else is Skip under `small_bid`.
 
-A serious brand beats a junk keyword, so "New Holland" isn't caught by a
-"new" rule. Bare brand words that are ordinary English (Case, White,
-Miller) are left out of the example list on purpose.
+A lot with no usable location counts as near, so a missing ZIP never hides
+anything. Distances come from `data/zip3.json`: the centroid of each 3-digit
+ZIP prefix, derived from the US Census Bureau 2023 ZCTA Gazetteer (public
+domain), good to a few tens of miles.
 
 After editing `rules.toml`: `auction-watch reclassify` re-applies it to every
-stored lot and re-renders, with no network.
+stored lot (recomputing distances) and re-renders, with no network.
 
-Phase 2 hook: `rules.classify` returns `maybe` for everything the lists don't
-decide, and `lots.verdict_source` records who decided. An AI scorer for the
-Maybe pile writes `verdict`/`verdict_reason` with its own source.
+Photos are fetched only for lots that aren't Skip; a Skip lot shown with
+"Skip" toggled on uses the site's own image.
+
+Phase 2 hook: `lots.verdict_source` records who decided. An AI scorer for
+the Maybe pile writes `verdict`/`verdict_reason` with its own source.
 
 ## Thumbs
 

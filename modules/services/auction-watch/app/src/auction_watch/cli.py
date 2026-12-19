@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
         print(page.render(paths, cfg.title, cfg.keep_closed_days), "lots")
         return 0
     if a.cmd == "reclassify":
-        print(collect.reclassify(paths, Rules.load(paths.rules)))
+        print(collect.reclassify(cfg, paths, Rules.load(paths.rules)))
         page.render(paths, cfg.title, cfg.keep_closed_days)
         return 0
     if a.cmd == "report":
