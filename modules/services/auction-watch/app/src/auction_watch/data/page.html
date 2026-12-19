@@ -22,6 +22,9 @@ header select,header button{padding:6px 8px;border:1px solid var(--line);border-
 #types button span{color:var(--mute);margin-left:4px}
 #types button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 #types button[aria-pressed=true] span{color:inherit;opacity:.75}
+#typesel-wrap{display:none;padding:8px 12px 0}
+#typesel{width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);font-size:15px}
+@media (max-width:640px){#types{display:none}#typesel-wrap{display:block}}
 main{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;padding:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;display:flex;flex-direction:column;content-visibility:auto;contain-intrinsic-size:auto 300px}
 .card.voted-up{box-shadow:0 0 0 2px var(--keep)}.card.voted-down{opacity:.45}
@@ -73,6 +76,7 @@ footer{color:var(--mute);font-size:12px;padding:8px 14px 24px}
   <span id="count"></span>
 </header>
 <nav id="types" aria-label="Equipment type"></nav>
+<div id="typesel-wrap"><select id="typesel" aria-label="Equipment type"></select></div>
 <main id="grid"></main>
 <footer id="foot"></footer>
 <div id="lb" role="dialog" aria-modal="true">
@@ -151,7 +155,11 @@ function renderTypes(tc) {
   const total = Object.values(tc).reduce((a, b) => a + b, 0);
   const btn = (val, label, n) => '<button data-ty="' + esc(val) + '" aria-pressed="' + (state.ty === val) + '">' + esc(label) + '<span>' + (n || 0) + '</span></button>';
   $('#types').innerHTML = btn('', 'All', total) + names.map((n) => btn(n, n, tc[n])).join('');
+  // Phones get the same choices as a dropdown (see the 640px media query).
+  const opt = (val, label, n) => '<option value="' + esc(val) + '"' + (state.ty === val ? ' selected' : '') + '>' + esc(label) + ' (' + (n || 0) + ')</option>';
+  $('#typesel').innerHTML = opt('', 'All types', total) + names.map((n) => opt(n, n, tc[n])).join('');
 }
+$('#typesel').addEventListener('change', (e) => { state.ty = e.target.value; render(); });
 $('#types').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-ty]');
   if (!b) return;
