@@ -129,3 +129,12 @@ def test_first_live_data_misses():
     assert classify(lot("baler twine,", bid=2, dist=253), RULES).label == "skip"
     # A real Kubota mini excavator is not junk.
     assert classify(lot("2019 Kubota KX040-4 mini excavator", year=2019, dist=200), RULES).label == "keep"
+
+
+def test_exact_home_point():
+    from auction_watch import geo
+    from auction_watch.config import Home
+    h = Home(zip="10001", lat=40.75, lon=-73.99)
+    assert h.origin() == (40.75, -73.99)
+    assert Home(zip="10001").origin() == "10001"
+    assert geo.miles(h.origin(), "19103") is not None

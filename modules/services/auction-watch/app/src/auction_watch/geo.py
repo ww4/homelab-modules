@@ -27,8 +27,10 @@ def point(zip_code: str | None) -> tuple[float, float] | None:
     return (p[0], p[1]) if p else None
 
 
-def miles(a: str | None, b: str | None) -> float | None:
-    pa, pb = point(a), point(b)
+def miles(a: str | tuple[float, float] | None, b: str | None) -> float | None:
+    """Miles from a (a ZIP, or an exact (lat, lon)) to ZIP b."""
+    pa = a if isinstance(a, tuple) else point(a)
+    pb = point(b)
     if not pa or not pb:
         return None
     lat1, lon1, lat2, lon2 = map(math.radians, (*pa, *pb))

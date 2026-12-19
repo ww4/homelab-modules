@@ -55,6 +55,15 @@ class Home(BaseModel):
     rules use: far away and not high value is Skip."""
 
     zip: str | None = None
+    # Exact coordinates beat the ZIP's centroid (which can sit 40+ miles
+    # from a rural address). Either is enough.
+    lat: float | None = None
+    lon: float | None = None
+
+    def origin(self) -> str | tuple[float, float] | None:
+        if self.lat is not None and self.lon is not None:
+            return (self.lat, self.lon)
+        return self.zip
 
 
 class Politeness(BaseModel):

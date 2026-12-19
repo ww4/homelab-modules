@@ -67,8 +67,8 @@ async def run(cfg: Config, paths: Paths, rules: Rules, proxy: str | None) -> lis
             try:
                 async for lot in src.lots():
                     res.lots_seen += 1
-                    if cfg.home.zip:
-                        lot.distance_miles = geo.miles(cfg.home.zip, lot.zip) or lot.distance_miles
+                    if cfg.home.origin():
+                        lot.distance_miles = geo.miles(cfg.home.origin(), lot.zip) or lot.distance_miles
                     if db.upsert_lot(con, lot):
                         res.lots_new += 1
                     v = classify(lot, rules)
@@ -108,8 +108,8 @@ def reclassify(cfg: Config, paths: Paths, rules: Rules) -> dict[str, int]:
     counts = {"keep": 0, "maybe": 0, "skip": 0}
     for row in con.execute("SELECT * FROM lots").fetchall():
         lot = Lot.model_validate({k: row[k] for k in Lot.model_fields})
-        if cfg.home.zip:
-            lot.distance_miles = geo.miles(cfg.home.zip, lot.zip) or lot.distance_miles
+        if cfg.home.origin():
+            lot.distance_miles = geo.miles(cfg.home.origin(), lot.zip) or lot.distance_miles
             con.execute("UPDATE lots SET distance_miles=? WHERE site=? AND lot_id=?",
                         (lot.distance_miles, lot.site, lot.lot_id))
         v = classify(lot, rules)
