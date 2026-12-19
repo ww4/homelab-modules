@@ -91,6 +91,12 @@
       schedule = [ "*-*-* 06:30:00" "*-*-* 18:30:00" ];
     };
 
+    auctionWatch = {
+      user = "operator";
+      notifyCommand = "/run/current-system/sw/bin/notify --priority default";
+      schedule = [ "*-*-* 03:00:00" ];
+    };
+
     silverbullet.subdomain = "silverbullet";
     notes = {
       defaultAuthor = "operator";

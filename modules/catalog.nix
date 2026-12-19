@@ -394,6 +394,15 @@ in
     # CLI's existing login and needs no secret.
     secrets = [ ];
   };
+  auction-watch = {
+    description = "Nightly equipment-auction collector (HiBid, GovDeals): Keep/Maybe/Skip rules, local photos, one fast photo-grid page with thumbs up/down.";
+    memory = 128;
+    enable = "import";
+    options = [ "homelab.domain" "homelab.auctionWatch" ];
+    requires = [ "acme" "nginx-access" ];
+    vhosts = [ "auctions" ];
+    secrets = [ ];
+  };
   uptime-kuma = {
     description = "Uptime Kuma status wall-board.";
     memory = 192;
