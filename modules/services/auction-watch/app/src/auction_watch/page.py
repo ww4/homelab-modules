@@ -46,7 +46,7 @@ def render(paths: Paths, title: str = "Auction Watch", keep_closed_days: int = 2
             "url": r["url"], "t": r["thumb_file"], "f": r["photo_file"], "tu": r["thumb_url"], "fu": r["photo_url"], "v": r["verdict"] or "maybe",
             "r": r["verdict_reason"] or "", "cat": r["category"], "seller": r["seller"],
             "auction": r["auction_name"], "pics": r["picture_count"], "vote": r["vote"] or 0,
-            "first": r["first_seen"],
+            "first": r["first_seen"], "ty": r["equip_type"] or "Other",
         }
         for r in rows
     ]

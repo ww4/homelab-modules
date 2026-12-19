@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS lots (
   closes_at TEXT, current_bid REAL, bid_count INTEGER,
   url TEXT NOT NULL, photo_url TEXT, thumb_url TEXT, picture_count INTEGER,
   thumb_file TEXT, photo_file TEXT,
-  verdict TEXT, verdict_reason TEXT, verdict_source TEXT,
+  verdict TEXT, verdict_reason TEXT, verdict_source TEXT, equip_type TEXT,
   first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
   PRIMARY KEY (site, lot_id)
 );
@@ -44,11 +44,18 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+MIGRATIONS = [("lots", "equip_type", "TEXT")]
+
+
 def connect(path: Path) -> sqlite3.Connection:
     con = sqlite3.connect(path, timeout=30)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
     con.executescript(SCHEMA)
+    for table, col, typ in MIGRATIONS:
+        have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+        if col not in have:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
     return con
 
 
@@ -76,10 +83,11 @@ def upsert_lot(con: sqlite3.Connection, lot: Lot) -> bool:
     return True
 
 
-def set_verdict(con: sqlite3.Connection, site: str, lot_id: str, label: str, reason: str, source: str) -> None:
+def set_verdict(con: sqlite3.Connection, site: str, lot_id: str, label: str, reason: str, source: str,
+                equip_type: str | None = None) -> None:
     con.execute(
-        "UPDATE lots SET verdict=?, verdict_reason=?, verdict_source=? WHERE site=? AND lot_id=?",
-        (label, reason, source, site, lot_id),
+        "UPDATE lots SET verdict=?, verdict_reason=?, verdict_source=?, equip_type=? WHERE site=? AND lot_id=?",
+        (label, reason, source, equip_type, site, lot_id),
     )
 
 

@@ -50,6 +50,16 @@ reason. In order:
    implement is Keep once recent or bid past `implement_bid`; other machines and
    implements are Maybe; anything else is Skip under `small_bid`.
 
+**Too big to haul** (`[haul]`): excavators over `max_excavator_tonnes` (15)
+and dozers over `max_dozer_tonnes` (25) are Skip whatever the price, sized
+from the model number (`haul.py`: Cat 336 ≈ 36 t, Deere 245P ≈ 24 t, Komatsu
+PC490 ≈ 49 t, Cat D8 ≈ 38 t). An unknown size is never Skipped for size.
+
+**Equipment type** (`[[types]]`, first match wins): every lot gets one, and
+the page shows a button per type with counts. Attachment words only count
+before "with"/"w/", so "excavator with thumb" is an excavator.
+
+Lots in `far_states` (Canadian provinces by default) count as far.
 A lot with no usable location counts as near, so a missing ZIP never hides
 anything. Distances come from `data/zip3.json`: the centroid of each 3-digit
 ZIP prefix, derived from the US Census Bureau 2023 ZCTA Gazetteer (public

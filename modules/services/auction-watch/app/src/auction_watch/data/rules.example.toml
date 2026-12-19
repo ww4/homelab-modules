@@ -64,6 +64,9 @@ implement_bid = 2500
 # under this bid (watering cans, metal detectors). The dealer's cheapest
 # stock is around $2,500 (a brush cutter).
 small_bid = 1000
+# Lots in these states/provinces count as far whatever the distance says
+# (cross-border hauling). Canadian postal codes give no distance at all.
+far_states = ["ON", "QC", "BC", "AB", "MB", "SK", "NS", "NB", "NL", "PE", "YT", "NT", "NU"]
 
 # Self-propelled machines and big iron, matched in the title.
 machines = [
@@ -108,3 +111,66 @@ low_value = [
   "ball mount", "plates", "speccast", "ertl", "die-cast", "diecast", "1/16", "1/64",
   "1/32", "pedal tractor", "pedal car",
 ]
+
+[haul]
+# Bigger than this needs a lowboy and permits, which is why big ones go
+# cheap: Skip, whatever the price. Sizes come from the model number
+# (Cat 336 ≈ 36 t, Deere 245P ≈ 24 t, Komatsu PC490 ≈ 49 t, Cat D8 ≈ 38 t).
+# An unknown size is left alone. Remove a line to turn its check off.
+max_excavator_tonnes = 15
+max_dozer_tonnes = 25
+
+# Equipment type, for the page's filter buttons. First match wins, so the
+# order matters: attachments before the machines they fit, "truck tractor"
+# before "tractor", "loader backhoe" before "loader".
+[[types]]
+name = "Attachments"
+words = ["bucket", "attachment", "attachments", "forks", "pallet forks", "ripper", "thumb", "grapple", "quick attach", "breaker", "hammer", "blade", "teeth", "auger attachment"]
+[[types]]
+name = "Trucks"
+words = ["truck tractor", "semi", "dump truck", "truck", "pickup"]
+[[types]]
+name = "Backhoes"
+words = ["backhoe", "loader backhoe", "extendahoe", "tlb"]
+[[types]]
+name = "Excavators"
+words = ["excavator", "trackhoe", "track hoe", "gradall"]
+[[types]]
+name = "Dozers"
+words = ["dozer", "bulldozer", "crawler tractor", "crawler"]
+[[types]]
+name = "Combines & harvest"
+words = ["combine", "header", "head", "grain head", "corn head", "soybean head", "draper", "forage harvester", "chopper", "grain cart"]
+[[types]]
+name = "Tractors"
+words = ["tractor", "4wd", "mfwd"]
+[[types]]
+name = "Loaders & skid steers"
+words = ["skid steer", "skid loader", "track loader", "compact track loader", "wheel loader", "loader", "toolcat"]
+[[types]]
+name = "Lifts & telehandlers"
+words = ["telehandler", "forklift", "boom lift", "scissor lift", "manlift", "lift", "zoom boom", "skytrak", "lull", "reach forklift"]
+[[types]]
+name = "Mowers & cutters"
+words = ["boom mower", "flail mower", "roadside mower", "rotary cutter", "brush cutter", "batwing", "bush hog", "mower", "zero turn", "zero-turn", "cutter"]
+[[types]]
+name = "Hay & forage"
+words = ["baler", "bale", "rake", "tedder", "haybine", "discbine", "mower conditioner", "windrower", "swather", "wrapper", "accumulator", "merger", "hay"]
+[[types]]
+name = "Planting & tillage"
+words = ["planter", "drill", "disc", "disk", "cultivator", "plow", "harrow", "ripper", "chisel", "tiller", "cultipacker", "packer", "rotary hoe", "vertical tillage", "field cultivator", "till", "tiger mate", "turbo till", "roller", "land roller", "subsoiler", "row unit"]
+[[types]]
+name = "Graders, scrapers & compactors"
+words = ["motor grader", "grader", "scraper", "compactor", "roller compactor", "landfill"]
+[[types]]
+name = "Sprayers & spreaders"
+words = ["sprayer", "spreader", "applicator", "manure", "saddle tanks", "tank"]
+[[types]]
+name = "Trailers"
+words = ["trailer", "gooseneck", "flatbed", "lowboy", "wagon"]
+[[types]]
+name = "UTVs & RVs"
+words = ["utv", "side by side", "side-by-side", "gator", "atv", "rv", "camper", "fifth wheel", "motorhome"]
+[[types]]
+name = "Livestock & grain"
+words = ["chute", "squeeze chute", "gate", "panel", "waterer", "feeder", "grain bin", "auger", "dryer"]

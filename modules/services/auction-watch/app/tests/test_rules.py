@@ -147,3 +147,53 @@ def test_dealer_stock_shapes():
     assert classify(lot("2012 Gradall XL3100-IV", year=2012, dist=400), RULES).label == "keep"
     assert classify(lot("2016 Genie GTH636 telehandler", year=2016, dist=900), RULES).label == "keep"
     assert classify(lot("2022 Diamond C 20ft trailer", bid=4000, dist=100), RULES).label == "keep"
+
+
+def test_types():
+    from auction_watch.rules import equip_type
+    t = lambda s: equip_type(s, RULES)
+    assert t("2018 John Deere 9620RX Tractor") == "Tractors"
+    assert t("Backhoe Bucket Attachment") == "Attachments"
+    assert t("2024 John Deere 320P-Tier 4WD Backhoe Loader") == "Backhoes"
+    assert t("2012 Caterpillar D8 T Dozer") == "Dozers"
+    assert t("2023 HYUNDAI HX140LC EXCAVATOR WITH THUMB") == "Excavators"
+    assert t("Cat D6N dozer w/ 6-way blade") == "Dozers"
+    assert t("2024 Komatsu PC490LC-11 Hydraulic Excavator") == "Excavators"
+    assert t("Freightliner M2 106 w/Gradall D152") in ("Trucks", "Excavators")
+    assert t("2017 McHale V660 baler") == "Hay & forage"
+    assert t("Mack truck tractor") == "Trucks"
+    assert t("Vintage steam engine") == "Other"
+
+
+def test_too_big_to_haul():
+    v = classify(lot("2024 Komatsu PC490LC-11 Hydraulic Excavator", bid=75000, dist=300, year=2024), RULES)
+    assert v.label == "skip" and "too big" in v.reason
+    assert classify(lot("2023 John Deere 245 P (Premium) Excavator", bid=71000, dist=300, year=2023), RULES).label == "skip"
+    assert classify(lot("2012 Caterpillar D8 T Dozer", bid=116000, dist=300, year=2012), RULES).label == "skip"
+    # Compact and mid-size stay.
+    assert classify(lot("2021 Caterpillar 305E2 CR Compact Excavator", bid=16000, dist=300, year=2021), RULES).label == "keep"
+    assert classify(lot("2013 Caterpillar M313D wheel excavator", year=2013, dist=200), RULES).label == "keep"
+    assert classify(lot("2008 Caterpillar D6N LGP dozer", year=2008, dist=200), RULES).label == "keep"
+    assert classify(lot("2019 Kubota KX040-4 mini excavator", year=2019, dist=200), RULES).label == "keep"
+    # Unknown size is left alone.
+    assert classify(lot("2015 excavator, runs", year=2015, dist=200), RULES).label != "skip"
+
+
+def test_haul_sizes():
+    from auction_watch import haul
+    assert haul.tonnes("Excavators", "2023 CATERPILLAR 336 excavator") == 36
+    assert haul.tonnes("Excavators", "John Deere 35G mini excavator") == 3.5
+    assert haul.tonnes("Excavators", "2023 John Deere 245 P (Premium) Excavator") == 24
+    assert haul.tonnes("Excavators", "Komatsu PC210LC") == 21
+    assert haul.tonnes("Excavators", "Hyundai HX140LC") == 14
+    assert haul.tonnes("Dozers", "Cat D6N") == 20
+    assert haul.tonnes("Tractors", "John Deere 6430") is None
+
+
+def test_canada_counts_as_far():
+    l = Lot(site="hibid", lot_id="1", title="2023 John Deere 6R130 4WD Tractor", url="https://x",
+            year=2023, state="ON", current_bid=106000)
+    v = classify(l, RULES)
+    assert v.label == "keep" and "cross-border" in v.reason
+    l2 = Lot(site="hibid", lot_id="2", title="5 Foot Bush Hog", url="https://x", state="ON", current_bid=30)
+    assert classify(l2, RULES).label == "skip"
