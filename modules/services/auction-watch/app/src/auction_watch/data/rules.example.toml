@@ -1,0 +1,41 @@
+# Keep / Maybe / Skip rules. Matching is case-insensitive on whole words
+# against the lot's title, description and seller name.
+#
+# Order: a junk brand or junk seller → Skip; then a serious brand or a keep
+# keyword → Keep; then a skip keyword → Skip; anything else → Maybe.
+# A serious brand beats a skip keyword, so "New Holland" is never caught by
+# a "new" rule and an "unused John Deere" stays Keep.
+
+[keep]
+brands = [
+  # Bare words that are also ordinary English ("Case", "White", "Miller")
+  # are left out on purpose: "carrying case" must not become Keep.
+  "John Deere", "Deere", "Case IH", "Case Construction", "International Harvester",
+  "New Holland", "Kubota", "AGCO", "Massey Ferguson", "Massey", "Ferguson", "Fendt",
+  "Claas", "Kinze", "Great Plains", "Vermeer", "Caterpillar", "Cat",
+  "Bobcat", "Challenger", "Gleaner", "Oliver", "Allis Chalmers",
+  "Ford", "Versatile", "Steiger", "Mahindra", "Kuhn", "Krone", "Hesston",
+  "Landoll", "Sunflower", "Brillion", "Bush Hog", "Land Pride",
+  "Krause", "Unverferth", "Brent", "Killbros", "J&M", "Hagie", "Apache",
+  "Komatsu", "Takeuchi", "Volvo", "JCB", "Gehl", "Mustang",
+  "Hitachi", "Kobelco", "Doosan", "Hyundai", "Liebherr", "Wacker Neuson",
+  "New Idea", "Yanmar", "McCormick", "Valtra", "Deutz", "Zetor", "Shaver", "Frontier",
+]
+# Words that make a lot worth a look whatever the brand.
+keywords = ["combine", "planter", "sprayer"]
+
+[skip]
+# Import-junk brands and sellers. Add to these as he thumbs things down.
+brands = [
+  "AGT", "AGROTK", "Landhonor", "Mivtor", "Kinger", "Vevor", "TMG Industrial",
+  "Diggit", "Bisonte", "Wolverine",
+]
+sellers = []
+# A title that opens with one of these is import junk ("New 72in grapple",
+# "New SSSCR72 Skid Steer Soil Conditioner"). Serious brands are checked
+# first, so "New Holland" and "New Idea" stay Keep.
+title_prefixes = ["New "]
+keywords = [
+  "unused", "new/unused", "free shipping", "new unused", "never used", "brand new",
+  "mini excavator", "stand behind", "stand-behind", "test kit",
+]

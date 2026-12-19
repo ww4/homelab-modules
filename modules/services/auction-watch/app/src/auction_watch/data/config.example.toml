@@ -1,0 +1,78 @@
+# auction-watch collection settings. Edit freely; the next run reads it.
+
+title = "Auction Watch"
+
+[region]
+# Centre and radius for every search that doesn't set its own.
+# Leave both unset to search nationwide.
+# zip = "50010"
+# miles = 250
+
+[politeness]
+# Both sites' robots.txt ask for 5 s between requests. Don't go lower.
+request_delay_s = 5.0
+photo_delay_s = 0.5
+
+[hibid]
+enabled = true
+page_length = 100
+max_pages = 30
+
+# HiBid category ids (from its category tree). One search per category.
+[[hibid.searches]]
+category = 1100
+label = "Tractors"
+[[hibid.searches]]
+category = 464
+label = "Farm Equipment"
+[[hibid.searches]]
+category = 1101
+label = "Harvesters"
+[[hibid.searches]]
+category = 1102
+label = "Harvest Equipment"
+[[hibid.searches]]
+category = 1103
+label = "Planting Equipment"
+[[hibid.searches]]
+category = 1104
+label = "Tillage Equipment"
+[[hibid.searches]]
+category = 1105
+label = "Hay and Forage Equipment"
+[[hibid.searches]]
+category = 1106
+label = "Chemical Applicators"
+[[hibid.searches]]
+category = 300050
+label = "Grain Handling / Storage"
+[[hibid.searches]]
+category = 1152
+label = "Manure Handling"
+[[hibid.searches]]
+category = 1201
+label = "Livestock Equipment"
+[[hibid.searches]]
+category = 22001
+label = "Attachments"
+[[hibid.searches]]
+category = 1055
+label = "Skid Steers"
+[[hibid.searches]]
+category = 1046
+label = "Loader Backhoes"
+[[hibid.searches]]
+category = 1031
+label = "Excavators"
+[[hibid.searches]]
+category = 1025
+label = "Dozers"
+[[hibid.searches]]
+category = 1060
+label = "Wheel Loaders"
+
+[govdeals]
+enabled = true
+# Nationwide by default (a few hundred lots). To narrow, list states:
+# states = ["KY", "OH", "IN", "TN", "WV", "VA"]
+# categories = [...]   # default: Agricultural & Forestry + Heavy Equipment
