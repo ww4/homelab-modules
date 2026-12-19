@@ -138,3 +138,12 @@ def test_exact_home_point():
     assert h.origin() == (40.75, -73.99)
     assert Home(zip="10001").origin() == "10001"
     assert geo.miles(h.origin(), "19103") is not None
+
+
+def test_dealer_stock_shapes():
+    # Taken from the dealer's own inventory page (2026-12-18).
+    assert classify(lot("2020 Alamo Mantis 4142 boom mower", year=2020, dist=600), RULES).label == "keep"
+    assert classify(lot("2017 McHale V660 baler", year=2017, dist=150), RULES).label == "keep"
+    assert classify(lot("2012 Gradall XL3100-IV", year=2012, dist=400), RULES).label == "keep"
+    assert classify(lot("2016 Genie GTH636 telehandler", year=2016, dist=900), RULES).label == "keep"
+    assert classify(lot("2022 Diamond C 20ft trailer", bid=4000, dist=100), RULES).label == "keep"

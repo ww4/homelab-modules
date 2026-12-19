@@ -20,6 +20,12 @@ brands = [
   "Komatsu", "Takeuchi", "Volvo", "JCB", "Gehl", "Mustang",
   "Hitachi", "Kobelco", "Doosan", "Hyundai", "Liebherr", "Wacker Neuson",
   "New Idea", "Yanmar", "McCormick", "Valtra", "Deutz", "Zetor", "Shaver", "Frontier",
+  # Roadside / right-of-way mowing, hay, compact and construction lines that
+  # a used-equipment dealer stocks alongside tractors.
+  "Alamo", "Tiger", "Diamond Mowers", "Atmax", "Mott", "McHale", "H&S",
+  "Enorossi", "ProAg", "Hardee", "Exmark", "Gradall", "Genie", "JLG",
+  "SkyTrak", "NC Engineering", "Diamond C", "Koyker", "Freightliner",
+  "Peterbilt", "Kenworth", "Mack", "Can-Am", "Polaris", "Ditch Witch",
 ]
 # Words that make a lot worth a look whatever the brand.
 keywords = ["combine", "planter", "sprayer"]
@@ -55,8 +61,9 @@ recent_year = 2010
 # Nearby, a good-brand implement is Keep once it's recent or bid this high.
 implement_bid = 2500
 # Nearby, something that is neither a machine nor an implement is Skip
-# under this bid (watering cans, metal detectors).
-small_bid = 500
+# under this bid (watering cans, metal detectors). The dealer's cheapest
+# stock is around $2,500 (a brush cutter).
+small_bid = 1000
 
 # Self-propelled machines and big iron, matched in the title.
 machines = [
@@ -65,6 +72,10 @@ machines = [
   "forklift", "windrower", "swather", "forage harvester", "chopper",
   "motor grader", "grader", "scraper", "dump truck", "truck", "semi",
   "crane", "self-propelled", "self propelled", "UTV", "Gator",
+  "boom mower", "flail mower", "roadside mower", "right of way", "side arm",
+  "gradall", "directional drill", "boring machine", "trencher", "boom lift",
+  "scissor lift", "toolcat", "zero turn", "zero-turn", "side by side",
+  "side-by-side", "camper", "fifth wheel", "RV",
 ]
 # An attachment for a machine is judged as an implement, not the machine.
 attachments = [
@@ -83,6 +94,9 @@ implements = [
   "generator", "welder", "air compressor", "chute", "squeeze chute",
   "cultipacker", "packer", "rotary hoe", "roller", "hay wagon", "bale wagon",
   "row crop", "no-till", "no till", "drill", "vertical tillage", "field cultivator",
+  "bale wrapper", "wrapper", "accumulator", "inline wrapper", "brush cutter",
+  "batwing", "snow box", "snow pusher", "loading ramp", "flatbed", "gooseneck",
+  "dump trailer", "equipment trailer",
 ]
 # Consumables and parts: Skip unless the bid is already high.
 low_value = [
