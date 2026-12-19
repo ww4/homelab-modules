@@ -17,6 +17,14 @@ header select,header button{padding:6px 8px;border:1px solid var(--line);border-
 .tog button[aria-pressed=true]{outline:2px solid currentColor;outline-offset:-2px;font-weight:600}
 .tog .k{color:var(--keep)}.tog .m{color:var(--maybe)}.tog .s{color:var(--skip)}
 #count{color:var(--mute);margin-left:auto}
+#types{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px 0}
+#types button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:5px 11px;cursor:pointer;font-size:13px}
+#types button span{color:var(--mute);margin-left:4px}
+#types button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#types button[aria-pressed=true] span{color:inherit;opacity:.75}
+#typesel-wrap{display:none;padding:8px 12px 0}
+#typesel{width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);font-size:15px}
+@media (max-width:640px){#types{display:none}#typesel-wrap{display:block}}
 main{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;padding:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;display:flex;flex-direction:column;content-visibility:auto;contain-intrinsic-size:auto 300px}
 .card.voted-up{box-shadow:0 0 0 2px var(--keep)}.card.voted-down{opacity:.45}
@@ -67,6 +75,8 @@ footer{color:var(--mute);font-size:12px;padding:8px 14px 24px}
   </select>
   <span id="count"></span>
 </header>
+<nav id="types" aria-label="Equipment type"></nav>
+<div id="typesel-wrap"><select id="typesel" aria-label="Equipment type"></select></div>
 <main id="grid"></main>
 <footer id="foot"></footer>
 <div id="lb" role="dialog" aria-modal="true">
@@ -86,7 +96,7 @@ const LOTS = DATA.lots;
 const $ = (s) => document.querySelector(s);
 const grid = $('#grid');
 const SITE_NAMES = {hibid: 'HiBid', govdeals: 'GovDeals'};
-const state = {q: '', v: new Set(['keep', 'maybe']), site: '', close: '', sort: 'best'};
+const state = {q: '', v: new Set(['keep', 'maybe']), site: '', close: '', sort: 'best', ty: ''};
 let shown = [];
 
 function closeTime(l) { return l.closes ? new Date(l.closes).getTime() : Infinity; }
@@ -137,19 +147,44 @@ function card(l, i) {
   return d;
 }
 
+// One button per equipment type, biggest first; "Other" last.
+function renderTypes(tc) {
+  const names = Object.keys(tc).filter((n) => n !== 'Other').sort((a, b) => tc[b] - tc[a]);
+  if (tc.Other) names.push('Other');
+  if (state.ty && !names.includes(state.ty)) names.unshift(state.ty);
+  const total = Object.values(tc).reduce((a, b) => a + b, 0);
+  const btn = (val, label, n) => '<button data-ty="' + esc(val) + '" aria-pressed="' + (state.ty === val) + '">' + esc(label) + '<span>' + (n || 0) + '</span></button>';
+  $('#types').innerHTML = btn('', 'All', total) + names.map((n) => btn(n, n, tc[n])).join('');
+  // Phones get the same choices as a dropdown (see the 640px media query).
+  const opt = (val, label, n) => '<option value="' + esc(val) + '"' + (state.ty === val ? ' selected' : '') + '>' + esc(label) + ' (' + (n || 0) + ')</option>';
+  $('#typesel').innerHTML = opt('', 'All types', total) + names.map((n) => opt(n, n, tc[n])).join('');
+}
+$('#typesel').addEventListener('change', (e) => { state.ty = e.target.value; render(); });
+$('#types').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-ty]');
+  if (!b) return;
+  state.ty = b.dataset.ty === state.ty ? '' : b.dataset.ty;
+  render();
+});
+
 function render() {
   const q = state.q.toLowerCase();
   const horizon = state.close ? Date.now() + Number(state.close) * 36e5 : Infinity;
   const counts = {keep: 0, maybe: 0, skip: 0};
+  const tcounts = {};
   shown = [];
   for (const l of LOTS) {
     if (state.site && l.site !== state.site) continue;
     if (closeTime(l) > horizon) continue;
     if (closeTime(l) < Date.now()) continue; // closed since the last run
     if (q && !(l.hay.includes(q))) continue;
+    // Type buttons count what the other filters leave, verdicts included.
+    if (state.v.has(l.v)) tcounts[l.ty] = (tcounts[l.ty] || 0) + 1;
+    if (state.ty && l.ty !== state.ty) continue;
     counts[l.v]++;
     if (state.v.has(l.v)) shown.push(l);
   }
+  renderTypes(tcounts);
   const RANK = {keep: 0, maybe: 1, skip: 2};
   const by = {
     // Keep before Maybe; within each, the most money first, then nearest.
@@ -168,7 +203,7 @@ function render() {
   $('#count').textContent = shown.length + ' shown of ' + LOTS.length;
 }
 
-LOTS.forEach((l) => { l.hay = [l.title, l.make, l.model, l.seller, l.auction, l.city, l.state, l.cat].join(' ').toLowerCase(); });
+LOTS.forEach((l) => { l.hay = [l.title, l.make, l.model, l.seller, l.auction, l.city, l.state, l.cat, l.ty].join(' ').toLowerCase(); });
 for (const s of [...new Set(LOTS.map((l) => l.site))]) $('#site').insertAdjacentHTML('beforeend', '<option value="' + esc(s) + '">' + esc(SITE_NAMES[s] || s) + '</option>');
 
 let qt;

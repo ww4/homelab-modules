@@ -23,6 +23,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from . import haul
 from .models import Lot
 
 
@@ -55,6 +56,7 @@ class _Value(BaseModel):
     implement_bid: float = 2500
     # Near, but not a machine or implement, with a bid under this: Skip.
     small_bid: float = 500
+    far_states: list[str] = Field(default_factory=list)
     machines: list[str] = Field(default_factory=list)
     # Words that make a lot an attachment FOR a machine ("excavator bucket",
     # "skid steer forks"): it is judged as an implement, not as the machine.
@@ -64,10 +66,28 @@ class _Value(BaseModel):
     low_value: list[str] = Field(default_factory=list)
 
 
+class _Haul(BaseModel):
+    # Bigger than this needs a lowboy and permits: Skip, whatever the price.
+    # None turns the check off. Sizes come from model numbers (haul.py);
+    # an unknown size is never Skipped for size.
+    max_excavator_tonnes: float | None = 15
+    max_dozer_tonnes: float | None = 25
+
+
+class _Type(BaseModel):
+    name: str
+    words: list[str]
+
+
 class Rules(BaseModel):
     keep: _Keep = Field(default_factory=_Keep)
     skip: _Skip = Field(default_factory=_Skip)
     value: _Value = Field(default_factory=_Value)
+    haul: _Haul = Field(default_factory=_Haul)
+    # Equipment type for the page's filter buttons, first match wins, so
+    # order matters: "excavator bucket" must hit Attachments before
+    # Excavators, "loader backhoe" Backhoes before Loaders.
+    types: list[_Type] = Field(default_factory=list)
 
     @classmethod
     def load(cls, path: Path) -> "Rules":
@@ -96,6 +116,20 @@ def _money(n: float | None) -> str:
     return f"${n:,.0f}" if n else "no bids"
 
 
+def _head(title: str) -> str:
+    """The title before "with"/"w/": "Excavator with thumb" is an excavator,
+    not a thumb. Attachment words are only believed in this part."""
+    return re.split(r"\s(?:w/|with|w\\)\s?", title, maxsplit=1, flags=re.I)[0]
+
+
+def equip_type(title: str, rules: Rules) -> str:
+    for t in rules.types:
+        text = _head(title) if t.name == "Attachments" else title
+        if _find(t.words, text):
+            return t.name
+    return "Other"
+
+
 def classify(lot: Lot, rules: Rules) -> Verdict:
     title = lot.title or ""
     body = f"{title}\n{lot.description or ''}"
@@ -103,8 +137,10 @@ def classify(lot: Lot, rules: Rules) -> Verdict:
     v = rules.value
     bid = lot.current_bid or 0
     dist = lot.distance_miles
-    far = dist is not None and dist > v.near_miles
-    where = f"{dist:,.0f} mi" if dist is not None else "distance unknown"
+    abroad = (lot.state or "").upper() in {x.upper() for x in v.far_states}
+    far = abroad or (dist is not None and dist > v.near_miles)
+    where = (f"{lot.state} (cross-border)" if abroad
+             else f"{dist:,.0f} mi" if dist is not None else "distance unknown")
 
     # 1. Junk, whatever the price or place.
     if hit := _find(rules.skip.sellers, seller):
@@ -123,8 +159,15 @@ def classify(lot: Lot, rules: Rules) -> Verdict:
         if hit := _find(rules.skip.keywords, body):
             return Verdict("skip", f"junk keyword: {hit}")
 
+    # Too big to haul, however cheap (that's why it's cheap).
+    etype = equip_type(title, rules)
+    t = haul.tonnes(etype, title)
+    limit = {"Excavators": rules.haul.max_excavator_tonnes, "Dozers": rules.haul.max_dozer_tonnes}.get(etype)
+    if t is not None and limit is not None and t > limit:
+        return Verdict("skip", f"too big to haul: ~{t:.0f} t {etype.lower()[:-1]} (limit {limit:.0f} t)")
+
     # 2. What is it, and is it valuable?
-    kind = ("implement" if _find(v.attachments, title)
+    kind = ("implement" if _find(v.attachments, _head(title))
             else "machine" if _find(v.machines, title)
             else "implement" if _find(v.implements, title) or _find(rules.keep.keywords, title)
             else "other")

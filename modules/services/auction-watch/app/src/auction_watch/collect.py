@@ -10,7 +10,7 @@ import httpx
 
 from . import db, geo, photos
 from .config import Config, Paths
-from .rules import Rules, classify
+from .rules import Rules, classify, equip_type
 from .sources.base import Blocked, Pacer, client
 from .sources.govdeals import GovDeals
 from .sources.hibid import HiBid
@@ -72,7 +72,7 @@ async def run(cfg: Config, paths: Paths, rules: Rules, proxy: str | None) -> lis
                     if db.upsert_lot(con, lot):
                         res.lots_new += 1
                     v = classify(lot, rules)
-                    db.set_verdict(con, lot.site, lot.lot_id, v.label, v.reason, v.source)
+                    db.set_verdict(con, lot.site, lot.lot_id, v.label, v.reason, v.source, equip_type(lot.title, rules))
                     res.verdicts[v.label] += 1
                     # Skip is hidden by default: don't spend a night's
                     # photo budget on it. "Show all" falls back to the
@@ -113,7 +113,7 @@ def reclassify(cfg: Config, paths: Paths, rules: Rules) -> dict[str, int]:
             con.execute("UPDATE lots SET distance_miles=? WHERE site=? AND lot_id=?",
                         (lot.distance_miles, lot.site, lot.lot_id))
         v = classify(lot, rules)
-        db.set_verdict(con, lot.site, lot.lot_id, v.label, v.reason, v.source)
+        db.set_verdict(con, lot.site, lot.lot_id, v.label, v.reason, v.source, equip_type(lot.title, rules))
         counts[v.label] += 1
     con.commit()
     con.close()
