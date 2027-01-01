@@ -476,6 +476,18 @@
         '';
       };
 
+      textfileMaxAgeMinutes = lib.mkOption {
+        type = lib.types.attrsOf lib.types.ints.positive;
+        default = { };
+        example = { "backup.prom" = 1560; };
+        description = ''
+          How old a node_exporter textfile may get before TextfileExporterStale
+          fires, by file name. Files not listed here get 30 minutes, which suits
+          the usual 2-5 minute timers. List any file written less often, or it
+          alerts between every normal run; allow for at least one missed run.
+        '';
+      };
+
       extraDatasources = lib.mkOption {
         type = lib.types.listOf lib.types.attrs;
         default = [ ];

@@ -47,7 +47,26 @@ let
       { start_time = fmt qh.start; end_time = fmt qh.end; }
     ];
 
-  baseRules = builtins.fromJSON (builtins.readFile ./alert-rules.json);
+  # TextfileExporterStale fires above 30 (minutes). Files with their own limit
+  # (textfileMaxAgeMinutes) leave the general query and come back shifted, so
+  # they cross 30 exactly when they pass that limit.
+  maxAge = cfg.textfileMaxAgeMinutes;
+  fileRe = name: ".*/" + lib.replaceStrings [ "." ] [ "[.]" ] name;
+  age = matcher: "(time() - node_textfile_mtime_seconds{${matcher}}) / 60";
+  staleExpr = lib.concatStringsSep " or " (
+    [ (age ''file!~"${lib.concatMapStringsSep "|" fileRe (lib.attrNames maxAge)}"'') ]
+    ++ lib.mapAttrsToList (name: limit: "(${age ''file=~"${fileRe name}"''} - ${toString limit} + 30)") maxAge
+  );
+  withMaxAges = rule:
+    if rule.uid != "textfilestale01" || maxAge == { } then rule
+    else rule // {
+      data = map (d: if d.refId == "A" then d // { model = d.model // { expr = staleExpr; }; } else d) rule.data;
+    };
+
+  genericRules = builtins.fromJSON (builtins.readFile ./alert-rules.json);
+  baseRules = genericRules // {
+    groups = map (g: g // { rules = map withMaxAges g.rules; }) genericRules.groups;
+  };
   extraRules = lib.concatMap (f: (builtins.fromJSON (builtins.readFile f)).groups)
     cfg.extraAlertRuleFiles;
 in
