@@ -374,7 +374,7 @@
           "execErrState": "Error",
           "for": "10m",
           "annotations": {
-            "description": "Textfile {{ $labels.file }} has not been rewritten for over 30 minutes. Every writer here runs on a 2-5 minute timer, so this means the producing unit is failing to PUBLISH even if systemd reports it succeeded. drive-temps did exactly this for TEN DAYS in Aug 2026 while logging 'Deactivated successfully' every 5 min, and node_exporter kept serving the frozen values - a stuck sensor reads as 'steady and fine', so no threshold alert could fire. Check: stat {{ $labels.file }} ; journalctl -u <producer> -n 50",
+            "description": "Textfile {{ $labels.file }} has not been rewritten within its limit (30 minutes, unless homelab.monitoring.textfileMaxAgeMinutes sets another for a slower writer), so the producing unit is failing to PUBLISH even if systemd reports it succeeded. drive-temps did exactly this for TEN DAYS in Aug 2026 while logging 'Deactivated successfully' every 5 min, and node_exporter kept serving the frozen values - a stuck sensor reads as 'steady and fine', so no threshold alert could fire. Check: stat {{ $labels.file }} ; journalctl -u <producer> -n 50",
             "summary": "{{ $labels.file }} is stale - its producer is not publishing"
           },
           "labels": {
